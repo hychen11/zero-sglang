@@ -1,0 +1,85 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zsgl"
+version = "0.0.1"
+description = "zero-sglang: a from-scratch, SGLang-aligned LLM inference engine"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "hychen11" }]
+dependencies = [
+    # Upper bounds follow mini-sglang. Install with `uv pip install --torch-backend auto`
+    # so uv picks the CUDA build matching the local driver (cu128+ is needed for the
+    # RTX 5090 / sm_120); CI uses `--torch-backend cpu`.
+    "torch>=2.8,<2.10",
+    "numpy",
+]
+
+[project.optional-dependencies]
+# HF model loading and the HF-parity reference (tests/utils/hf_reference.py).
+model = [
+    "transformers>=4.56.0,<=4.57.3",
+    "safetensors",
+    "tokenizers",
+    "accelerate",
+]
+# HTTP server / multi-process front end (S3, S11).
+serve = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "openai>=1.40",
+    "pyzmq",
+    "msgspec",
+]
+# GPU kernels, needed from S2 (FlashInfer sampling) / S8 (attention backends).
+gpu = [
+    "flashinfer-python>=0.5.3",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.11.0",
+    "pre-commit>=3.0.0",
+]
+
+[project.scripts]
+zsgl = "zsgl.__main__:main"
+
+[tool.setuptools]
+package-dir = { "" = "python" }
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["sglang-omni-learning"]
+
+[tool.ruff.lint]
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes
+    "I",  # isort
+    "C4", # flake8-comprehensions
+    "B",  # flake8-bugbear
+    "UP", # pyupgrade
+]
+ignore = ["E501", "B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["zsgl", "tests"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+    "gpu: needs a CUDA GPU; skipped automatically without CUDA",
+    "multigpu: needs at least two CUDA GPUs",
+    "model: needs the local test model (ZSGL_TEST_MODEL, default ~/models/Qwen3-0.6B)",
+    "radix: S7a red tests for the owner's RadixCache; skipped unless --run-radix or ZSGL_RUN_RADIX=1",
+]

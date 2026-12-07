@@ -38,7 +38,7 @@ zero-sglang 目前**还没有任何推理引擎代码**，仓库里只有学习�
 | `sglang-omni-learning/explorer/` | 基于 Vite + React 的交互式代码浏览器（独立运行） |
 | `ROADMAP.md` | 本文件 |
 
-没有 Python 包、没有 `pyproject.toml`、没有测试。Stage 0 从搭建包结构和测试基线开始；`sglang-omni-learning/` 保持不动。
+Stage 0 已于 2026-12-06 完成（包骨架、测试基线、CI、HF-parity harness、S7 接口与红色测试），详见 Stage 0。`sglang-omni-learning/` 保持不动。
 
 ## 命名与目录约定：向 SGLang 看齐
 
@@ -184,31 +184,36 @@ S0🤖 ─┬─ S1🤖 ─ S2🤖 ─┬─ S3🤖（W1 对 StubEngine）
 
 Part A 中 owner 只写 S7a（radix tree），其余由 agent 完成。完成 Part A 后，zero-sglang 是一个**单卡、单进程、torch 参考 attention、带 continuous batching + paged KV + radix cache + HTTP 服务**的最小 SGLang。它对应 SGLang 里 `Scheduler` / `ScheduleBatch` / `ReqToTokenPool` / `RadixCache` / `ModelRunner` 这条主干。
 
-### Stage 0 — 项目骨架、测试基线、S7 接口 🤖 agent · W1 Day 1
+### Stage 0 — 项目骨架、测试基线、S7 接口 🤖 agent · W1 Day 1 ✅
 
-- [ ] 完成
+- [x] 完成（2026-12-06）
 
-**目标**：让代码可安装、可 import，给后续每个阶段一条固定的测试命令。
+**目标**：让代码可安装、可 import，给后续每个阶段一条固定的测试命令；Day 1 交付 S7 接口和红色测试，解锁 owner。
 
-**要做**
-- [ ] `pyproject.toml`（`package-dir = {"" = "python"}`，依赖分组 `dev`、`gpu`；版本约束参照 mini-sglang 的 `torch<2.10`、`transformers>=4.56,<=4.57.3`，但 torch 需选带 SM120 的 CUDA 12.8+ 构建）
-- [ ] 按上面的"命名与目录约定"建空包：`python/zsgl/{managers,mem_cache,model_executor,layers/attention,sampling,models,entrypoints,utils}/__init__.py`
-- [ ] `python/zsgl/utils/logger.py`、`python/zsgl/utils/registry.py`
-- [ ] `tests/conftest.py`：注册 `gpu` / `multigpu` marker，无 CUDA 自动 skip；`qwen3_path` fixture（默认 `~/models/Qwen3-0.6B`，`ZSGL_TEST_MODEL` 可覆盖）
-- [ ] `tests/utils/hf_reference.py`：给定 prompt 返回 HF greedy token 序列和 logits（后续所有一致性测试共用）
-- [ ] pre-commit（ruff + black，行宽 100），与 SGLang 的 pre-commit 习惯一致
-- [ ] `.gitignore` 加 Python / venv / cache 条目（保留 explorer 的 node 条目）
-- [ ] **Day 1 必须交付（解锁 owner）**：`zsgl/mem_cache/base_prefix_cache.py` 接口、`zsgl/mem_cache/radix_cache.py` 空骨架（类与方法签名，方法体 `raise NotImplementedError`）、`tests/mem_cache/fake_allocator.py`、`tests/mem_cache/test_radix_cache.py` 红色测试（规格见 S7）
-- [ ] `benchmark/results/README.md` 与 `benchmark/experiments/` 目录骨架（见实验计划）
+**已交付**
+- [x] `pyproject.toml`（`package-dir = {"" = "python"}`；依赖分组 `model`、`serve`、`gpu`、`dev`；`torch>=2.8,<2.10`、`transformers>=4.56,<=4.57.3` 跟 mini-sglang 一致）。用 `uv pip install --torch-backend auto` 安装，uv 会按驱动选 CUDA 构建；本机装到 `torch 2.9.1+cu130`，能识别 RTX 5090 和 4060
+- [x] 按"命名与目录约定"建包：`python/zsgl/{managers,mem_cache,model_executor,layers,layers/attention,sampling,models,model_loader,configs,entrypoints,entrypoints/openai,utils}`
+- [x] `python/zsgl/utils/logger.py`、`python/zsgl/utils/registry.py`；`python -m zsgl` 占位入口（S3 前返回 1）
+- [x] `python/zsgl/engine_protocol.py`：`EngineProtocol`（`add_request` / `step` / `abort` / `has_unfinished`）、`GenerateRequest`、`StepOutput`。原计划放 S2，提前到 S0，让 S3 从 D2 起就能对着它开发；`tests/utils/stub_engine.py::StubEngine` 是确定性的实现
+- [x] `tests/conftest.py`：`gpu` / `multigpu` / `model` marker 缺硬件或缺模型时自动 skip；`radix` marker 默认 skip（`--run-radix` 或 `ZSGL_RUN_RADIX=1` 开启）；`qwen3_path` fixture（默认 `~/models/Qwen3-0.6B`，`ZSGL_TEST_MODEL` 可覆盖）
+- [x] `tests/utils/hf_reference.py`：HF-parity harness（`hf_greedy`、`hf_logits`、`encode`、`assert_same_tokens`、`assert_close_logits`），后续所有一致性测试共用
+- [x] ruff（lint + format，行宽 100）+ pre-commit；`.github/workflows/ci.yml` 装 CPU 版 torch，跑 ruff 和 `pytest -m "not gpu and not multigpu and not model"`
+- [x] `.gitignore`（Python / venv / cache / `benchmark/results/raw/`；explorer 自己的 node 条目保持不变）
+- [x] **S7 接口与红色测试**：`zsgl/mem_cache/base_prefix_cache.py`（完整接口）、`zsgl/mem_cache/radix_cache.py`（骨架，方法体全是 `NotImplementedError`）、`tests/mem_cache/fake_allocator.py`（严格的 allocator，double free 立即失败）、`tests/mem_cache/test_radix_cache.py`（38 个测试，覆盖下文 S7 清单）、`tests/mem_cache/README.md`
+- [x] `benchmark/experiments/`、`benchmark/results/README.md` 骨架（见实验计划）
+
+**验收结果**
+```bash
+uv venv --python 3.12 && uv pip install --torch-backend auto -e ".[dev,model]"
+pytest -q -m "not gpu and not multigpu and not model"   # 32 passed, 33 skipped（radix）
+pytest -q tests/mem_cache --run-radix                   # 33 failed, 5 passed：红，符合预期（5 个是 FakeAllocator 测试）
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 pytest -q tests/models   # 4 passed（HF harness，在 4060 上）
+```
+- 红色测试用一个不入库的参考实现验证过：38/38 通过；另外做了 4 个变异（驱逐时忽略锁、不分裂节点、不释放重复 indices、锁计数写错），每个都会让 1–6 个测试失败。
+- 干净的纯 CPU venv 里按 CI 流程跑：ruff 通过，CPU 测试通过。
+- 跑测试时 RTX 5090 被一个已运行 3 小时的 `sglang::scheduler` 进程占满（31.7 GB），默认设备（cuda:0 = 5090）上的 GPU 测试会 OOM，所以 GPU 测试在 4060 上跑。注意编号：`nvidia-smi` 按 PCI 顺序（0 = 4060，1 = 5090），CUDA 默认 fastest-first（cuda:0 = 5090）。
 
 **参考**：mini-sglang `pyproject.toml`、`utils/logger.py`、`utils/registry.py`；zero_vllm `ROADMAP.md` M0；SGLang `.pre-commit-config.yaml`。
-
-**验收**
-```bash
-uv venv --python 3.12 && uv pip install -e ".[dev]"
-python -c "import zsgl"
-pytest -q tests
-```
 
 **依赖**：无。
 
@@ -256,7 +261,7 @@ pytest -q tests
 - [ ] `zsgl/mem_cache/memory_pool.py::MHATokenToKVPool`：按层 `k_buffer[layer] / v_buffer[layer]`，`get_kv_buffer(layer_id)`、`set_kv_buffer(layer, loc, k, v)`；此阶段单请求、连续分配
 - [ ] `RadixAttention` 改为：写新 K/V → 读历史 K/V 做 attention（torch 参考实现）
 - [ ] `zsgl/layers/sampler.py::Sampler`：greedy 走 `argmax`；非 greedy 先写 torch 版 top-k/top-p
-- [ ] **对外接口**（S3 依赖）：`zsgl/engine_protocol.py` 中的 `EngineProtocol`：`add_request(req: Req)`、`step() -> list[StepOutput(rid, token_id, finished)]`、`abort(rid)`、`has_unfinished()`；S2 用单请求顺序执行实现它
+- [ ] 实现 S0 已定义的 `zsgl/engine_protocol.py::EngineProtocol`（`add_request(GenerateRequest)`、`step() -> list[StepOutput]`、`abort(rid)`、`has_unfinished()`）：S2 用单请求顺序执行实现它
 
 **另外**：FlashInfer `sampling.*` 路径（作为 `Sampler` 的可选实现，torch 版保留作 oracle）；`tests/layers/test_sampler.py`；TPOT 小 benchmark（`benchmark/results/s2_tpot.md`）。
 
@@ -280,7 +285,7 @@ pytest -q tests
 
 **目标**：通过 HTTP 服务多个客户端：请求隔离、SSE 流式、断连取消。单进程（engine 在后台线程跑 `step()` 循环），多进程拆分留给 S11。对应 z2s 第 5 章。
 
-**依赖的接口**：S2 定义的 `EngineProtocol`（`add_request` / `step` / `abort` / `has_unfinished`）。在 S2 完成前，agent 先写 `tests/utils/stub_engine.py::StubEngine`（每步回显固定 token、可配置延迟）实现同一接口并据此开发；S2 合入后切到真引擎，S4 合入后再切到 `Scheduler`（S4 必须继续实现 `EngineProtocol`）。**改接口必须先改 `engine_protocol.py` 并同步更新 StubEngine。**
+**依赖的接口**：S0 定义的 `EngineProtocol`（`add_request` / `step` / `abort` / `has_unfinished`）。在 S2 完成前，用 S0 已交付的 `tests/utils/stub_engine.py::StubEngine`（按输入循环回显 token、可配置延迟）开发；S2 合入后切到真引擎，S4 合入后再切到 `Scheduler`（S4 必须继续实现 `EngineProtocol`）。**改接口必须先改 `engine_protocol.py` 并同步更新 StubEngine。**
 
 **要做**
 - [ ] `zsgl/entrypoints/http_server.py`（FastAPI + uvicorn）：`/generate`、`/v1/chat/completions`（`stream=true/false`）、`/v1/models`
@@ -456,6 +461,8 @@ S5 的 `ChunkCache`（不共享前缀）也实现这个接口，所以 S4/S5 从
 | 驱逐策略 | `mem_cache/evict_policy.py::EvictionStrategy.get_priority(node)` | 7a 先硬编码 LRU；7c-2 抽出策略 |
 
 #### 7a 红色测试清单（🤖 agent，W1 Day 1–2 先写完，owner 对着红灯写代码）
+
+> **已在 S0 交付**：`tests/mem_cache/test_radix_cache.py`（38 个测试，默认 skip）。运行：`pytest -q tests/mem_cache --run-radix`（或 `ZSGL_RUN_RADIX=1`）。建议顺序和规则见 `tests/mem_cache/README.md`。S7a 完成后删掉 `tests/conftest.py` 中的 radix 门控，让它进入默认测试和 CI。
 
 `tests/mem_cache/fake_allocator.py`：`FakeAllocator(size, page_size)`，`alloc(n) -> Tensor`、`free(indices)`；记录所有被 free 的 index，**重复 free 或 free 未分配的 index 立即断言失败**；`num_free()`。
 

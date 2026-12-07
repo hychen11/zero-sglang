@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  cpu-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      # CPU-only torch: CI has no GPU, and the CUDA wheels pull several GB of
+      # NVIDIA libraries. GPU tests skip themselves when CUDA is unavailable.
+      - name: Install
+        run: |
+          uv venv
+          uv pip install --torch-backend cpu -e ".[dev]"
+
+      - name: Lint
+        run: |
+          uv run --no-sync ruff check python tests benchmark
+          uv run --no-sync ruff format --check python tests benchmark
+
+      - name: CPU tests
+        run: uv run --no-sync pytest -q -m "not gpu and not multigpu and not model"
