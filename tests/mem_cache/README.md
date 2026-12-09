@@ -1,4 +1,9 @@
-# Radix cache red tests (Stage 7a)
+# Owner red tests: radix cache (S7a), memory pools (S5), glue (S7b)
+
+See `OWNER_GUIDE.md` at the repo root for the full list of owner red tests (S4/S5/S6/S7a/S7b)
+and the order to implement them in. This file covers the radix suite.
+
+## Radix cache (Stage 7a)
 
 `test_radix_cache.py` specifies the owner's `python/zsgl/mem_cache/radix_cache.py`.
 The tests are written first and stay red until the tree is implemented, so they are
@@ -22,5 +27,5 @@ Suggested order: `radix_key` / `child_key` -> `insert_then_match` / `split` /
 
 Rules: agents own these tests and must not implement `radix_cache.py`. If a test turns
 out to be wrong, fix the test (and say so in the PR); if the tree has a bug, add a
-failing test and leave the fix to the owner. When S7a is complete, remove the `radix`
-skip gate in `tests/conftest.py` so the suite joins the default run and CI.
+failing test and leave the fix to the owner. When a stage is complete, remove its marker from
+`OWNER_MARKERS` in `tests/conftest.py` so its tests join the default run and CI.

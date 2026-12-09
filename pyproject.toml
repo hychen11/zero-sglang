@@ -81,5 +81,9 @@ markers = [
     "gpu: needs a CUDA GPU; skipped automatically without CUDA",
     "multigpu: needs at least two CUDA GPUs",
     "model: needs the local test model (ZSGL_TEST_MODEL, default ~/models/Qwen3-0.6B)",
-    "radix: S7a red tests for the owner's RadixCache; skipped unless --run-radix or ZSGL_RUN_RADIX=1",
+    "radix: S7a red tests for the owner's RadixCache; skipped unless --run-radix / --run-owner",
+    "kv: S5 red tests (ReqToTokenPool, MHATokenToKVPool, allocators, ChunkCache); --run-kv",
+    "sched: S4 red tests (Scheduler, ScheduleBatch, PrefillAdder); --run-sched",
+    "chunked: S6 red tests (chunked prefill); --run-chunked",
+    "glue: S7b red tests (release_kv_cache and allocation glue); --run-glue",
 ]
