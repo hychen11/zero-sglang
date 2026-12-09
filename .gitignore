@@ -18,7 +18,7 @@ htmlcov/
 # benchmark raw data (reports are committed, raw jsonl is not)
 benchmark/results/raw/
 
-# Node (sglang-omni-learning/explorer)
+# Node
 node_modules/
 
 # Editors / OS

@@ -44,7 +44,7 @@
 | S7a / S7b | 🟡 owner：骨架 + 红色测试已就绪 |
 | S8–S14 | ⏸ 等 owner 的 S4 / S5 落地后再做 |
 
-当前 `pytest -q`：96 passed、131 skipped（owner 红色测试）。owner 红色测试已经用一份没有提交的参考实现验证过（全部通过），并做过变异测试，详见 `OWNER_GUIDE.md`。`sglang-omni-learning/` 保持不动。
+当前 `pytest -q`：96 passed、131 skipped（owner 红色测试）。owner 红色测试已经用一份没有提交的参考实现验证过（全部通过），并做过变异测试，详见 `OWNER_GUIDE.md`。学习笔记和交互式代码浏览器（`sglang-omni-learning/`）只放在 `explorer-standalone` 分支，引擎分支不包含它们。
 
 ## 命名与目录约定：向 SGLang 看齐
 
