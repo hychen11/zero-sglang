@@ -20,7 +20,7 @@ jobs:
       - name: Install
         run: |
           uv venv
-          uv pip install --torch-backend cpu -e ".[dev]"
+          uv pip install --torch-backend cpu -e ".[dev,serve,model]"
 
       - name: Lint
         run: |

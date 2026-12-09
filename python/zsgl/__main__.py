@@ -1,14 +1,19 @@
-"""``python -m zsgl`` entry point. The HTTP server arrives in Stage 3."""
+"""``python -m zsgl [--model-path ...] [--engine naive|scheduler] ...``: start the HTTP server."""
 
 from __future__ import annotations
 
-import sys
+import logging
 
 
 def main(argv: list[str] | None = None) -> int:
-    del argv
-    print("zsgl: the server is not implemented yet (see ROADMAP.md, Stage 3).", file=sys.stderr)
-    return 1
+    from zsgl.entrypoints.http_server import launch_server
+    from zsgl.server_args import prepare_server_args
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    launch_server(prepare_server_args(argv))
+    return 0
 
 
 if __name__ == "__main__":

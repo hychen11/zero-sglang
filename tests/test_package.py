@@ -21,6 +21,12 @@ SUBPACKAGES = [
     "zsgl.utils.logger",
     "zsgl.utils.registry",
     "zsgl.engine_protocol",
+    "zsgl.server_args",
+    "zsgl.models.qwen3",
+    "zsgl.managers.scheduler",
+    "zsgl.managers.naive_engine",
+    "zsgl.model_executor.model_runner",
+    "zsgl.entrypoints.engine",
 ]
 
 
@@ -33,8 +39,19 @@ def test_import(name):
     importlib.import_module(name)
 
 
-def test_main_reports_not_implemented(capsys):
+def test_main_help_lists_sglang_flags(capsys):
     from zsgl.__main__ import main
 
-    assert main([]) == 1
-    assert "Stage 3" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        main(["--help"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    for flag in (
+        "--model-path",
+        "--page-size",
+        "--chunked-prefill-size",
+        "--disable-radix-cache",
+        "--mem-fraction-static",
+        "--engine",
+    ):
+        assert flag in out
