@@ -19,26 +19,32 @@
 
 | 标记 | 含义 |
 |---|---|
-| 👤 owner | **只有 radix tree / prefix cache 的实现代码**（S7a、S7c）由 owner 亲手写——这是整个项目最核心的数据结构，也是计划中第一个 SGLang contribution 的方向 |
-| 🤖 agent | 其余全部：S0–S6、S7b 集成胶水、S8–S14、扩展阶段 |
+| 👤 owner | **核心算法由 owner 亲手写**（2026-12-09 调整）：S4 调度核心（`Scheduler` 的 `get_next_batch_to_run` / `get_new_batch_prefill` / `update_running_batch` / `process_batch_result` / `abort`，`ScheduleBatch` 的 `prepare_for_*` / `filter_batch` / `merge_batch`，`Req.init_next_round_input`，`SchedulePolicy`、`PrefillAdder`）、**S5 全部**（`ReqToTokenPool`、`MHATokenToKVPool`、两个 allocator、`ChunkCache`）、**S6** chunked prefill、**S7a** radix tree、**S7b** 胶水（`mem_cache/common.py`）、S7c |
+| 🤖 agent | 其余全部：S0–S3、S4/S5 中的模型侧与外壳（`ForwardBatch`、attention backend、`ModelRunner` 与显存 profiling、`Scheduler` 的接线 / `step` / `run_batch` / 输出、`Engine`、`ServerArgs`）、S8–S14、扩展阶段；以及 owner 部分的骨架与红色测试 |
+
+> 手写部分的骨架、约定和红色测试见 [`OWNER_GUIDE.md`](OWNER_GUIDE.md)（推荐顺序 + 每步的测试命令）。
 
 **测试与实验全部归 agent**，包括 owner 的 Stage：
 - 所有测试用例：单元测试、集成测试、HF parity、回归测试、fuzz。S7 的单元测试由 agent **先写（红色）**，owner 对着红灯实现。
 - 所有实验与 benchmark：脚本、运行、结果报告（见文末"实验计划"）。
-- 对 owner 代码的 review。agent 在 S7 中只允许新增 / 修改 `tests/`、`benchmark/` 下的文件和 S7b 的胶水代码，不改 `zsgl/mem_cache/radix_cache.py` 的实现（发现 bug 时写一个失败的测试交给 owner）。
-- owner 的职责：写 radix tree；review 与 radix 相关的接口（`base_prefix_cache.py`、allocator、`Req` 字段）；读实验结论。
+- 对 owner 代码的 review。agent 不实现 owner 文件里的函数体（发现 bug 时写一个失败的测试交给 owner）；测试需要的参考实现只能放在 `tests/utils/`，且不能是 owner 代码的替身。
+- owner 的职责：写上表的核心算法；review 接口（`base_prefix_cache.py`、allocator、`Req` 字段）；读实验结论。
 
-## 当前状态（2026-12-06）
+## 当前状态（2026-12-09）
 
-zero-sglang 目前**还没有任何推理引擎代码**，仓库里只有学习资料：
-
-| 路径 | 内容 |
+| Stage | 状态 |
 |---|---|
-| `sglang-omni-learning/docs/` | sglang-omni 的架构、请求 trace、scheduler deep dive、通信、Qwen3-Omni pipeline 等阅读笔记 |
-| `sglang-omni-learning/explorer/` | 基于 Vite + React 的交互式代码浏览器（独立运行） |
-| `ROADMAP.md` | 本文件 |
+| S0 | ✅ 2026-12-06 |
+| S1 | ✅ agent：Qwen3 前向、权重加载、朴素（重算）生成；bf16 prefill logits 与 HF 逐位一致，fp32 greedy 与 HF `generate` 逐 token 一致 |
+| S2 | ✅ agent 部分：`SamplingParams` / `Sampler` / `Req` / attention backend 的 KV 路径（用测试用 fake pool 验证）；`MHATokenToKVPool` 归 owner（S5） |
+| S3 | ✅ agent：HTTP 服务（`/generate`、`/v1/completions`、`/v1/chat/completions`，流式、并发、断连 abort），`python -m zsgl` |
+| S4 | 🟡 agent 部分完成（`ForwardBatch`、`ModelRunner`、`Scheduler` 接线 / `step` / `run_batch`、`Engine`、`benchmark/offline/bench.py`）；**owner 部分：骨架 + 红色测试已就绪** |
+| S5 | 🟡 agent 部分完成（显存 profiling、`init_memory_pool` 接线）；**owner 部分：骨架 + 红色测试已就绪** |
+| S6 | 🟡 owner：红色测试已就绪 |
+| S7a / S7b | 🟡 owner：骨架 + 红色测试已就绪 |
+| S8–S14 | ⏸ 等 owner 的 S4 / S5 落地后再做 |
 
-Stage 0 已于 2026-12-06 完成（包骨架、测试基线、CI、HF-parity harness、S7 接口与红色测试），详见 Stage 0。`sglang-omni-learning/` 保持不动。
+当前 `pytest -q`：96 passed、131 skipped（owner 红色测试）。owner 红色测试已经用一份没有提交的参考实现验证过（全部通过），并做过变异测试，详见 `OWNER_GUIDE.md`。`sglang-omni-learning/` 保持不动。
 
 ## 命名与目录约定：向 SGLang 看齐
 
@@ -221,7 +227,7 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 pytest -q tests/models   # 4
 
 ### Stage 1 — 第一个 200 行：Qwen3 前向与朴素生成 🤖 agent · W1 D1–D2
 
-- [ ] 完成
+- [x] 完成（2026-12-09）。注：bf16 下 decode 用的融合 qkv / gate_up GEMM 会选到和 HF 分开投影时不同的 cuBLAS kernel，长 greedy 会合理地漂移，所以"逐 token 一致"的验收在 fp32 下做；bf16 检查 prefill logits（逐位一致）以及 teacher-forced 的 decode logits 容差
 
 **目标**：手写 Qwen3 的完整前向，用"每步重算全部历史"的朴素循环生成文本，输出与 HF 一致。对应 z2s 第 3 章。
 
@@ -251,7 +257,7 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 pytest -q tests/models   # 4
 
 ### Stage 2 — KV Cache 与 Sampler：从 O(n²) 到 O(n) 🤖 agent · W1 D3
 
-- [ ] 完成
+- [x] agent 部分完成（2026-12-09）；`MHATokenToKVPool` 移到 owner 的 S5。在 S4 落地之前，`EngineProtocol` 由 `managers/naive_engine.py::NaiveEngine`（重算、无 KV）实现
 
 **目标**：prefill / decode 分开，decode 只算 1 个新 token 并复用历史 K/V；加入完整采样参数。对应 z2s 第 4 章。
 
@@ -281,7 +287,7 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 pytest -q tests/models   # 4
 
 ### Stage 3 — HTTP 服务、并发与流式返回 🤖 agent · W1 D2–D5（与 S1–S2 并行）
 
-- [ ] 完成
+- [x] 完成（2026-12-09）
 
 **目标**：通过 HTTP 服务多个客户端：请求隔离、SSE 流式、断连取消。单进程（engine 在后台线程跑 `step()` 循环），多进程拆分留给 S11。对应 z2s 第 5 章。
 
@@ -307,9 +313,9 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 pytest -q tests/models   # 4
 
 ---
 
-### Stage 4 — Continuous Batching 与 Scheduler 🤖 agent · W1 D2–D5
+### Stage 4 — Continuous Batching 与 Scheduler 👤 owner（调度核心）+ 🤖 agent（模型侧与外壳）· W1 D2–D5
 
-- [ ] 完成
+- [ ] 完成（agent 部分 ✅；owner 部分见 `OWNER_GUIDE.md`）
 
 **目标**：多个请求同 batch 运行，可在任意 step 加入 / 退出。引入 `ScheduleBatch` / `ForwardBatch` / `AttentionBackend` 接口和离线 `Engine.generate`。对应 z2s 第 6 章。
 
@@ -343,9 +349,9 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 pytest -q tests/models   # 4
 
 ---
 
-### Stage 5 — Paged KV Cache 与显存管理 🤖 agent · W1 D5–D6
+### Stage 5 — Paged KV Cache 与显存管理 👤 owner（pools / allocators / ChunkCache）+ 🤖 agent（显存 profiling）· W1 D5–D6
 
-- [ ] 完成
+- [ ] 完成（agent 部分 ✅；owner 部分见 `OWNER_GUIDE.md`）
 
 **目标**：KV 按 page 分配，page 数由剩余显存推算；消除碎片带来的并发上限。对应 z2s 第 7 章。
 
@@ -528,9 +534,9 @@ owner 写完后可对照 upstream 的 `test/registered/unit/mem_cache/test_radix
 
 全部 🤖 agent（S6 在日程上属于 W1 末 / W2 初，但功能上归 Part B）。owner 只 review 接口与实验结论，代码细节由 agent 交叉 review；每个 Stage 的 PR 描述里必须写清是否改动了 `base_prefix_cache.py`、allocator 或 `Req` 字段，以及对应的 X4 benchmark 结果。
 
-### Stage 6 — Chunked Prefill 🤖 agent · W1 D6–D7（可能滑到 W2 Mon–Tue）
+### Stage 6 — Chunked Prefill 👤 owner · W1 D6–D7（可能滑到 W2 Mon–Tue）
 
-- [ ] 完成
+- [ ] 完成（红色测试已就绪：`pytest tests/managers --run-owner -m chunked`）
 
 **依赖的接口**（S4）：`PrefillAdder`（token budget 逻辑）、`Req` 的 `prefix_indices` / `extend_input_len` / `fill_ids`、`Scheduler.get_new_batch_prefill()` 和 `process_batch_result()` 的边界。S5 合入后再补 page_size > 1 的测试；S7b 时在每个 chunk 结束处调用 `RadixCache.checkpoint(req, up_to=...)`（旧名 `cache_unfinished_req`），并补与 radix 交互的测试。
 
