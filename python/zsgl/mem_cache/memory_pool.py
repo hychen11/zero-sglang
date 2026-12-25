@@ -39,28 +39,39 @@ class ReqToTokenPool:
 
         Attributes: ``size``, ``max_context_len``, ``device``, ``req_to_token``.
         """
-        raise NotImplementedError(_TODO)
+        self.size = size
+        self.max_context_len = max_context_len
+        self.device = device
+        self.req_to_token = torch.zeros(size, max_context_len, dtype=torch.long, device=device)
+        self.free_slots = list(range(size))
 
     def available_size(self) -> int:
         """Number of free rows."""
-        raise NotImplementedError(_TODO)
+        return len(self.free_slots)
 
     def alloc(self, need_size: int = 1) -> list[int] | None:
         """Take ``need_size`` free rows; ``None`` (and take nothing) if not enough."""
-        raise NotImplementedError(_TODO)
+        if self.available_size() < need_size:
+            return None
+        res = self.free_slots[:need_size]
+        self.free_slots = self.free_slots[need_size:]
+        return res
 
     def free(self, free_index: int | list[int]) -> None:
         """Return row(s) to the free list. Contents need not be cleared."""
-        raise NotImplementedError(_TODO)
+        if isinstance(free_index, int):
+            self.free_slots.append(free_index)
+        else:
+            self.free_slots.extend(free_index)
 
     def write(self, indices: Any, values: torch.Tensor) -> None:
         """``req_to_token[indices] = values`` (``indices`` is anything tensor indexing accepts,
         e.g. ``(row, slice(a, b))``)."""
-        raise NotImplementedError(_TODO)
+        self.req_to_token[indices] = values
 
     def clear(self) -> None:
         """Mark every row free."""
-        raise NotImplementedError(_TODO)
+        self.free_slots = list(range(self.size))
 
 
 class KVCache(ABC):
@@ -77,7 +88,7 @@ class KVCache(ABC):
 
     @abstractmethod
     def set_kv_buffer(
-        self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
+            self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
     ) -> None: ...
 
 
@@ -85,39 +96,52 @@ class MHATokenToKVPool(KVCache):
     """Per-layer K and V buffers indexed by KV slot id (multi-head / GQA attention)."""
 
     def __init__(
-        self,
-        size: int,
-        page_size: int,
-        dtype: torch.dtype,
-        head_num: int,
-        head_dim: int,
-        layer_num: int,
-        device: str | torch.device = "cpu",
+            self,
+            size: int,
+            page_size: int,
+            dtype: torch.dtype,
+            head_num: int,
+            head_dim: int,
+            layer_num: int,
+            device: str | torch.device = "cpu",
     ) -> None:
         """Allocate ``layer_num`` K and V buffers of shape ``[size + page_size, head_num, head_dim]``.
 
         Attributes: ``size``, ``page_size``, ``dtype``, ``head_num``, ``head_dim``,
         ``layer_num``, ``device``, ``k_buffer`` (list), ``v_buffer`` (list).
         """
-        raise NotImplementedError(_TODO)
+        self.size = size
+        self.page_size = page_size
+        self.dtype = dtype
+        self.head_num = head_num
+        self.head_dim = head_dim
+        self.layer_num = layer_num
+        self.device = device
+        self.k_buffer = [torch.zeros(size + page_size, head_num, head_dim, dtype=dtype, device=device) for _ in
+                         range(layer_num)]
+        self.v_buffer = [torch.zeros(size + page_size, head_num, head_dim, dtype=dtype, device=device) for _ in
+                         range(layer_num)]
 
     def get_key_buffer(self, layer_id: int) -> torch.Tensor:
-        raise NotImplementedError(_TODO)
+        return self.k_buffer[layer_id]
 
     def get_value_buffer(self, layer_id: int) -> torch.Tensor:
-        raise NotImplementedError(_TODO)
+        return self.v_buffer[layer_id]
 
     def get_kv_buffer(self, layer_id: int) -> tuple[torch.Tensor, torch.Tensor]:
-        raise NotImplementedError(_TODO)
+        return self.k_buffer[layer_id], self.v_buffer[layer_id]
 
     def set_kv_buffer(
-        self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
+            self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
     ) -> None:
-        raise NotImplementedError(_TODO)
+        layer_id = layer.layer_id
+        self.k_buffer[layer_id][loc] = cache_k.to(self.dtype)
+        self.v_buffer[layer_id][loc] = cache_v.to(self.dtype)
 
     def get_kv_size_bytes(self) -> int:
         """Total bytes of all K and V buffers."""
-        raise NotImplementedError(_TODO)
+        return kv_bytes_per_token(self.head_num, self.head_dim, self.layer_num, self.dtype) * (
+                    self.size + self.page_size)
 
 
 def kv_bytes_per_token(head_num: int, head_dim: int, layer_num: int, dtype: torch.dtype) -> int:
