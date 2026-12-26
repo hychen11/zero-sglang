@@ -88,7 +88,7 @@ class KVCache(ABC):
 
     @abstractmethod
     def set_kv_buffer(
-            self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
+        self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
     ) -> None: ...
 
 
@@ -96,14 +96,14 @@ class MHATokenToKVPool(KVCache):
     """Per-layer K and V buffers indexed by KV slot id (multi-head / GQA attention)."""
 
     def __init__(
-            self,
-            size: int,
-            page_size: int,
-            dtype: torch.dtype,
-            head_num: int,
-            head_dim: int,
-            layer_num: int,
-            device: str | torch.device = "cpu",
+        self,
+        size: int,
+        page_size: int,
+        dtype: torch.dtype,
+        head_num: int,
+        head_dim: int,
+        layer_num: int,
+        device: str | torch.device = "cpu",
     ) -> None:
         """Allocate ``layer_num`` K and V buffers of shape ``[size + page_size, head_num, head_dim]``.
 
@@ -117,10 +117,14 @@ class MHATokenToKVPool(KVCache):
         self.head_dim = head_dim
         self.layer_num = layer_num
         self.device = device
-        self.k_buffer = [torch.zeros(size + page_size, head_num, head_dim, dtype=dtype, device=device) for _ in
-                         range(layer_num)]
-        self.v_buffer = [torch.zeros(size + page_size, head_num, head_dim, dtype=dtype, device=device) for _ in
-                         range(layer_num)]
+        self.k_buffer = [
+            torch.zeros(size + page_size, head_num, head_dim, dtype=dtype, device=device)
+            for _ in range(layer_num)
+        ]
+        self.v_buffer = [
+            torch.zeros(size + page_size, head_num, head_dim, dtype=dtype, device=device)
+            for _ in range(layer_num)
+        ]
 
     def get_key_buffer(self, layer_id: int) -> torch.Tensor:
         return self.k_buffer[layer_id]
@@ -132,7 +136,7 @@ class MHATokenToKVPool(KVCache):
         return self.k_buffer[layer_id], self.v_buffer[layer_id]
 
     def set_kv_buffer(
-            self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
+        self, layer: Any, loc: torch.Tensor, cache_k: torch.Tensor, cache_v: torch.Tensor
     ) -> None:
         layer_id = layer.layer_id
         self.k_buffer[layer_id][loc] = cache_k.to(self.dtype)
@@ -141,7 +145,8 @@ class MHATokenToKVPool(KVCache):
     def get_kv_size_bytes(self) -> int:
         """Total bytes of all K and V buffers."""
         return kv_bytes_per_token(self.head_num, self.head_dim, self.layer_num, self.dtype) * (
-                    self.size + self.page_size)
+            self.size + self.page_size
+        )
 
 
 def kv_bytes_per_token(head_num: int, head_dim: int, layer_num: int, dtype: torch.dtype) -> int:

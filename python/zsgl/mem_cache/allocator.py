@@ -24,28 +24,28 @@ from __future__ import annotations
 
 import torch
 
-_TODO = "Stage 5: written by the owner (see ROADMAP.md)"
-
 
 class BaseTokenToKVPoolAllocator:
+    """Interface only: subclasses override every method."""
+
     page_size: int
     size: int
 
     def available_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        raise NotImplementedError
 
     def alloc(self, need_size: int) -> torch.Tensor | None:
-        raise NotImplementedError(_TODO)
+        raise NotImplementedError
 
     def free(self, free_index: torch.Tensor) -> None:
-        raise NotImplementedError(_TODO)
+        raise NotImplementedError
 
     def clear(self) -> None:
-        raise NotImplementedError(_TODO)
+        raise NotImplementedError
 
     def get_kvcache(self):
         """The ``MHATokenToKVPool`` this allocator hands out slots of (may be ``None`` in tests)."""
-        raise NotImplementedError(_TODO)
+        raise NotImplementedError
 
 
 class TokenToKVPoolAllocator(BaseTokenToKVPoolAllocator):
@@ -53,23 +53,35 @@ class TokenToKVPoolAllocator(BaseTokenToKVPoolAllocator):
 
     def __init__(self, size: int, device: str | torch.device = "cpu", kvcache=None) -> None:
         """Attributes: ``size``, ``page_size`` (= 1), ``device``. All slots ``1..size`` free."""
-        raise NotImplementedError(_TODO)
+        self.size = size
+        self.page_size = 1
+        self.device = device
+        self.kvcache = kvcache
+        self.free_slots = torch.arange(
+            self.page_size, self.page_size + self.size, dtype=torch.int64, device=self.device
+        )
 
     def available_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return len(self.free_slots)
 
     def alloc(self, need_size: int) -> torch.Tensor | None:
         """``need_size`` free slots (any order), or ``None``."""
-        raise NotImplementedError(_TODO)
+        if self.available_size() >= need_size:
+            res = self.free_slots[:need_size]
+            self.free_slots = self.free_slots[need_size:]
+            return res
+        return None
 
     def free(self, free_index: torch.Tensor) -> None:
-        raise NotImplementedError(_TODO)
+        self.free_slots = torch.cat([self.free_slots, free_index])
 
     def clear(self) -> None:
-        raise NotImplementedError(_TODO)
+        self.free_slots = torch.arange(
+            self.page_size, self.page_size + self.size, dtype=torch.int64, device=self.device
+        )
 
     def get_kvcache(self):
-        raise NotImplementedError(_TODO)
+        return self.kvcache
 
 
 class PagedTokenToKVPoolAllocator(BaseTokenToKVPoolAllocator):
@@ -79,15 +91,27 @@ class PagedTokenToKVPoolAllocator(BaseTokenToKVPoolAllocator):
         self, size: int, page_size: int, device: str | torch.device = "cpu", kvcache=None
     ) -> None:
         """Attributes: ``size``, ``page_size``, ``num_pages`` (= size // page_size), ``device``."""
-        raise NotImplementedError(_TODO)
+        self.size = size
+        self.page_size = page_size
+        self.num_pages = size // page_size
+        self.device = device
+        self.kvcache = kvcache
+        self.free_slots = torch.arange(1, self.num_pages + 1, dtype=torch.int64, device=self.device)
 
     def available_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return len(self.free_slots) * self.page_size
 
     def alloc(self, need_size: int) -> torch.Tensor | None:
         """Whole pages: ``need_size`` must be a multiple of ``page_size``; returns the slots of
         ``need_size // page_size`` pages, each page's slots contiguous and in order."""
-        raise NotImplementedError(_TODO)
+        assert need_size % self.page_size == 0
+        if self.available_size() >= need_size:
+            need_page = need_size // self.page_size
+            res = self.free_slots[:need_page]
+            self.free_slots = self.free_slots[need_page:]
+            offsets = torch.arange(self.page_size, dtype=torch.int64, device=self.device)
+            return (res[:, None] * self.page_size + offsets).reshape(-1)
+        return None
 
     def alloc_extend(
         self,
@@ -103,18 +127,45 @@ class PagedTokenToKVPoolAllocator(BaseTokenToKVPoolAllocator):
         empty). Position ``j`` must land at in-page offset ``j % page_size``: first fill the rest
         of the page ``last_loc[i]`` is on (``last_loc+1, last_loc+2, ...``), then take new pages.
         """
-        raise NotImplementedError(_TODO)
+        pages = (seq_lens - 1 + self.page_size) // self.page_size - (
+            prefix_lens - 1 + self.page_size
+        ) // self.page_size
+        if int(pages.sum()) > len(self.free_slots):
+            return None
+        out = []
+        for prefix, seq, last, n in zip(
+            prefix_lens.tolist(), seq_lens.tolist(), last_loc.tolist(), pages.tolist(), strict=True
+        ):
+            need = seq - prefix
+            fill = min(need, -prefix % self.page_size)
+            out.append(
+                torch.arange(last + 1, last + 1 + fill, dtype=torch.int64, device=self.device)
+            )
+            out.append(self.alloc(n * self.page_size)[: need - fill])
+        out = torch.cat(out)
+        assert len(out) == extend_num_tokens
+        return out
 
     def alloc_decode(self, seq_lens: torch.Tensor, last_loc: torch.Tensor) -> torch.Tensor | None:
         """One slot per request for position ``seq_lens[i]-1`` (``seq_lens`` already include the
         new token): ``last_loc[i] + 1`` if that stays on the same page, else a fresh page's first slot."""
-        raise NotImplementedError(_TODO)
+        new_page = (seq_lens - 1) % self.page_size == 0
+        if int(new_page.sum()) > len(self.free_slots):
+            return None
+        out = last_loc.clone()
+        for i in range(len(seq_lens)):
+            if new_page[i]:
+                out[i] = self.alloc(self.page_size)[0]
+            else:
+                out[i] += 1
+        return out
 
     def free(self, free_index: torch.Tensor) -> None:
-        raise NotImplementedError(_TODO)
+        pages = torch.unique(free_index // self.page_size)
+        self.free_slots = torch.cat([self.free_slots, pages])
 
     def clear(self) -> None:
-        raise NotImplementedError(_TODO)
+        self.free_slots = torch.arange(1, self.num_pages + 1, dtype=torch.int64, device=self.device)
 
     def get_kvcache(self):
-        raise NotImplementedError(_TODO)
+        return self.kvcache

@@ -177,6 +177,16 @@ def test_paged_alloc_decode_all_or_nothing():
     assert a.available_size() == 0
 
 
+def test_paged_alloc_decode_partial_shortage_takes_nothing():
+    """Two new pages needed, one free: the shortage check must compare pages, not slots."""
+    a = PagedTokenToKVPoolAllocator(12, 4)
+    x = a.alloc(8)
+    last = _t([x[3].item(), x[7].item()])
+    assert a.alloc_decode(_t([5, 5]), last) is None
+    assert a.available_size() == 4
+    assert last.tolist() == [x[3].item(), x[7].item()], "last_loc is the caller's"
+
+
 @pytest.mark.parametrize("page_size", [1, 2, 8])
 def test_paged_random_requests_never_share_pages(page_size):
     """Grow random requests by extend/decode and finish them; pages are never shared and the
