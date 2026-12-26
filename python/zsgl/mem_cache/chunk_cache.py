@@ -34,43 +34,43 @@ from zsgl.mem_cache.base_prefix_cache import (
     ReqLike,
 )
 
-_TODO = "Stage 5: written by the owner (see ROADMAP.md)"
-
 
 class ChunkCache(BasePrefixCache):
     def __init__(self, allocator=None, page_size: int = 1) -> None:
         """Attributes: ``allocator``, ``page_size``."""
-        raise NotImplementedError(_TODO)
+        self.allocator = allocator
+        self.page_size = page_size
+        self.device = getattr(allocator, "device", "cpu")
 
     def reset(self) -> None:
-        raise NotImplementedError(_TODO)
+        pass
 
     def match_prefix(self, params: MatchPrefixParams) -> MatchResult:
-        raise NotImplementedError(_TODO)
+        return MatchResult(device_prefix_len=0, last_device_node=None)
 
     def insert(self, params: InsertParams) -> InsertResult:
-        raise NotImplementedError(_TODO)
+        return InsertResult(prefix_len=0)
 
     def evict(self, params: EvictParams) -> EvictResult:
-        raise NotImplementedError(_TODO)
+        return EvictResult(num_tokens_evicted=0)
 
     def inc_lock_ref(self, node: Any) -> IncLockRefResult:
-        raise NotImplementedError(_TODO)
+        return IncLockRefResult(delta=0)
 
     def dec_lock_ref(self, node: Any) -> DecLockRefResult:
-        raise NotImplementedError(_TODO)
+        return DecLockRefResult(delta=0)
 
     def evictable_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return 0
 
     def protected_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return 0
 
     def total_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return 0
 
     def path_device_indices(self, node: Any) -> torch.Tensor:
-        raise NotImplementedError(_TODO)
+        return torch.empty(0, dtype=torch.int64, device=self.device)
 
     def checkpoint(self, req: ReqLike, *, up_to: int) -> None:
-        raise NotImplementedError(_TODO)
+        """No-op: the request keeps owning its KV until it is released."""
