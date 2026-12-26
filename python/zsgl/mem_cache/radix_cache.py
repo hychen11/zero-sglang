@@ -63,10 +63,11 @@ class RadixKey:
     """
 
     def __init__(self, token_ids: list[int], extra_key: str | None = None) -> None:
-        raise NotImplementedError(_TODO)
+        self.token_ids = token_ids
+        self.extra_key = extra_key
 
     def __len__(self) -> int:
-        raise NotImplementedError(_TODO)
+        return len(self.token_ids)
 
     def __getitem__(self, idx: int | slice) -> Any:
         """``key[i]`` -> token id; ``key[a:b]`` -> ``RadixKey`` with the same ``extra_key``."""

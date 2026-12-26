@@ -73,6 +73,17 @@ def test_release_with_chunk_cache_frees_everything(page_size):
     assert req.req_pool_idx is None
 
 
+@pytest.mark.parametrize("checkpoint", [True, False])
+def test_release_of_queued_request_is_a_noop(checkpoint):
+    """Aborted while still waiting: no slots, no row, no lock, so nothing to return."""
+    r2t, alloc, tree = _setup(1, radix=False)
+    req = Req("queued", [1, 2, 3], SamplingParams(max_new_tokens=4))
+    _release(req, tree, alloc, r2t, checkpoint=checkpoint)
+    assert alloc.available_size() == 64
+    assert r2t.available_size() == 4
+    assert req.req_pool_idx is None and req.kv_indices is None
+
+
 @pytest.mark.radix
 def test_release_with_radix_keeps_kv_in_tree():
     r2t, alloc, tree = _setup(1, radix=True)

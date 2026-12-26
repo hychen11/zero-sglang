@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from zsgl.mem_cache.base_prefix_cache import EvictParams
+
 if TYPE_CHECKING:
     from zsgl.managers.schedule_batch import Req, ScheduleBatch
     from zsgl.mem_cache.base_prefix_cache import BasePrefixCache
@@ -28,12 +30,18 @@ _TODO = "Stage 7b: written by the owner (see ROADMAP.md)"
 
 def evict_from_tree_cache(tree_cache: BasePrefixCache, allocator, num_tokens: int) -> None:
     """If fewer than ``num_tokens`` slots are free, evict the shortfall from the tree."""
-    raise NotImplementedError(_TODO)
+    shortfall = num_tokens - allocator.available_size()
+    if shortfall > 0:
+        tree_cache.evict(EvictParams(num_tokens=shortfall))
 
 
 def alloc_token_slots(tree_cache: BasePrefixCache, allocator, num_tokens: int) -> torch.Tensor:
     """Evict if needed, then ``allocator.alloc(num_tokens)``; raise ``RuntimeError`` on OOM."""
-    raise NotImplementedError(_TODO)
+    evict_from_tree_cache(tree_cache, allocator, num_tokens)
+    slots = allocator.alloc(num_tokens)
+    if slots is None:
+        raise RuntimeError("out of KV slots")
+    return slots
 
 
 def alloc_for_extend(batch: ScheduleBatch) -> torch.Tensor:
@@ -62,4 +70,15 @@ def release_kv_cache(
 
     Old upstream name: ``cache_finished_req``.
     """
-    raise NotImplementedError(_TODO)
+    if req.kv_indices is not None:
+        if checkpoint:
+            # Updates req.cache_protected_len in place, so it must run before the free below.
+            tree_cache.checkpoint(req, up_to=req.kv_allocated_len)
+        # [:cache_protected_len] belongs to the cache (whole pages it kept, or a prefix hit);
+        # free only the rest. ChunkCache keeps nothing, so there it is 0 and everything is freed.
+        allocator.free(req.kv_indices[req.cache_protected_len : req.kv_allocated_len])
+    if req.last_node is not None:
+        tree_cache.dec_lock_ref(req.last_node)
+    if req.req_pool_idx is not None:
+        req_to_token_pool.free(req.req_pool_idx)
+    req.reset_kv()

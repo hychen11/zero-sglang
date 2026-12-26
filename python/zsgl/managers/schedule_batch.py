@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
+from zsgl.mem_cache.base_prefix_cache import MatchPrefixParams
+from zsgl.mem_cache.radix_cache import RadixKey
 from zsgl.model_executor.forward_batch_info import ForwardMode
 from zsgl.sampling.sampling_batch_info import SamplingBatchInfo
 from zsgl.sampling.sampling_params import SamplingParams
@@ -116,6 +118,17 @@ class Req:
         if last in sp.stop_token_ids or (not sp.ignore_eos and last in self.eos_token_ids):
             self.finished_reason = FINISH_MATCHED_TOKEN()
 
+    def reset_kv(self) -> None:
+        """Forget all KV state (back to the ``__init__`` values). Frees nothing: the caller
+        must have returned the slots, the row and the lock first (``release_kv_cache``)."""
+        self.req_pool_idx = None
+        self.kv_indices = None
+        self.prefix_indices = torch.empty(0, dtype=torch.int64)
+        self.kv_allocated_len = 0
+        self.cache_protected_len = 0
+        self.last_node = None
+        self.lock = None
+
     def __repr__(self) -> str:
         return (
             f"Req(rid={self.rid!r}, input={len(self.origin_input_ids)}, "
@@ -131,7 +144,16 @@ class Req:
         longest cached prefix of ``fill_ids`` (leave at least one token to compute) and set
         ``prefix_indices`` / ``last_node``; set ``extend_input_len``.
         """
-        raise NotImplementedError(_TODO)
+        self.fill_ids = self.origin_input_ids + self.output_ids
+        if tree_cache is not None:
+            # Leave out the last token: the cache holds KV, not logits, so even on a full hit
+            # one token must be computed to sample the next one.
+            key = RadixKey(self.fill_ids[:-1])
+            m = tree_cache.match_prefix(MatchPrefixParams(key=key))
+            self.last_node = m.last_device_node
+            self.prefix_indices = tree_cache.path_device_indices(m.last_device_node)
+            self.cache_protected_len = m.device_prefix_len
+        self.extend_input_len = len(self.fill_ids) - len(self.prefix_indices)
 
 
 # --------------------------------------------------------------------------- ScheduleBatch
