@@ -15,6 +15,7 @@ Request fields involved (see ``zsgl.managers.schedule_batch.Req``): ``req_pool_i
 
 from __future__ import annotations
 
+from math import ceil
 from typing import TYPE_CHECKING
 
 import torch
@@ -49,13 +50,69 @@ def alloc_for_extend(batch: ScheduleBatch) -> torch.Tensor:
     ``prefix_indices`` into the row, allocate slots for the new tokens (page-aware), write them
     after the prefix, update ``req.kv_allocated_len``; return ``out_cache_loc`` (concatenated
     new slots, request order)."""
-    raise NotImplementedError(_TODO)
+    out_cache_loc = []
+    pool = batch.req_to_token_pool
+    allocator = batch.token_to_kv_pool_allocator
+    page_size = allocator.page_size
+    tree_cache = batch.tree_cache
+    for req in batch.reqs:
+        if req.req_pool_idx is None:
+            rows = pool.alloc()
+            if rows is None:
+                raise RuntimeError("out of req_to_token rows")
+            req.req_pool_idx = rows[0]
+            req.kv_indices = pool.req_to_token[req.req_pool_idx]
+        prefix_len = len(req.prefix_indices)
+        end = prefix_len + req.extend_input_len
+        req.kv_indices[:prefix_len] = req.prefix_indices
+
+        if page_size == 1:
+            slots = alloc_token_slots(tree_cache, allocator, req.extend_input_len)
+        else:
+            new_pages = ceil(end / page_size) - ceil(prefix_len / page_size)
+            evict_from_tree_cache(tree_cache, allocator, new_pages * page_size)
+            last_loc = int(req.kv_indices[prefix_len - 1]) if prefix_len > 0 else -1
+            slots = allocator.alloc_extend(
+                torch.tensor([prefix_len]),
+                torch.tensor([end]),
+                torch.tensor([last_loc]),
+                req.extend_input_len,
+            )
+
+            if slots is None:
+                raise RuntimeError("out of KV slots")
+        req.kv_indices[prefix_len:end] = slots
+        req.kv_allocated_len = end
+        out_cache_loc.append(slots)
+    return torch.cat(out_cache_loc)
 
 
 def alloc_for_decode(batch: ScheduleBatch) -> torch.Tensor:
     """For a DECODE batch: one new slot per request at position ``seq_len - 1``, written into
     the row; return ``out_cache_loc``."""
-    raise NotImplementedError(_TODO)
+    out_cache_loc = []
+    allocator = batch.token_to_kv_pool_allocator
+    page_size = allocator.page_size
+    tree_cache = batch.tree_cache
+    for req in batch.reqs:
+        pos = req.kv_allocated_len
+        if page_size == 1:
+            slots = alloc_token_slots(tree_cache, allocator, 1)
+        else:
+            if pos % page_size == 0:
+                evict_from_tree_cache(tree_cache, allocator, page_size)
+            last_loc = int(req.kv_indices[pos - 1])
+            slots = allocator.alloc_decode(
+                torch.tensor([pos + 1]),
+                torch.tensor([last_loc]),
+            )
+
+            if slots is None:
+                raise RuntimeError("out of KV slots")
+        req.kv_indices[pos] = slots[0]
+        req.kv_allocated_len = pos + 1
+        out_cache_loc.append(slots)
+    return torch.cat(out_cache_loc)
 
 
 def release_kv_cache(
