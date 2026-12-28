@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 
 from zsgl.mem_cache.base_prefix_cache import MatchPrefixParams
+from zsgl.mem_cache.common import alloc_for_decode, alloc_for_extend
 from zsgl.mem_cache.radix_cache import RadixKey
 from zsgl.model_executor.forward_batch_info import ForwardMode
 from zsgl.sampling.sampling_batch_info import SamplingBatchInfo
@@ -25,8 +26,6 @@ from zsgl.sampling.sampling_params import SamplingParams
 
 if TYPE_CHECKING:
     from zsgl.mem_cache.base_prefix_cache import BasePrefixCache
-
-_TODO = "Stage 4: written by the owner (see ROADMAP.md)"
 
 
 # --------------------------------------------------------------------------- finish reasons
@@ -227,12 +226,47 @@ class ScheduleBatch:
     def prepare_for_extend(self) -> None:
         """Turn ``reqs`` (each after ``init_next_round_input``) into an EXTEND step: allocate
         rows / KV slots (``mem_cache.common.alloc_for_extend``) and fill the tensors above."""
-        raise NotImplementedError(_TODO)
+        self.forward_mode = ForwardMode.EXTEND
+        self.out_cache_loc = alloc_for_extend(self)
+
+        input_ids, seq_lens, req_pool_indices = [], [], []
+        self.prefix_lens, self.extend_lens = [], []
+
+        for req in self.reqs:
+            prefix_len = len(req.prefix_indices)
+            end = prefix_len + req.extend_input_len
+            input_ids.extend(req.fill_ids[prefix_len:end])
+            seq_lens.append(end)
+            req_pool_indices.append(req.req_pool_idx)
+            self.prefix_lens.append(prefix_len)
+            self.extend_lens.append(req.extend_input_len)
+        self.extend_num_tokens = sum(self.extend_lens)
+        self.input_ids = torch.tensor(input_ids, dtype=torch.int64, device=self.device)
+        self.seq_lens = torch.tensor(seq_lens, dtype=torch.int64, device=self.device)
+        self.req_pool_indices = torch.tensor(
+            req_pool_indices, dtype=torch.int64, device=self.device
+        )
 
     def prepare_for_decode(self) -> None:
         """Turn the running requests into a DECODE step: one new token each, its slot
         allocated (``alloc_for_decode``), ``seq_lens`` advanced."""
-        raise NotImplementedError(_TODO)
+        self.forward_mode = ForwardMode.DECODE
+        self.out_cache_loc = alloc_for_decode(self)
+
+        input_ids, seq_lens, req_pool_indices = [], [], []
+        self.prefix_lens, self.extend_lens = [], []
+        self.extend_num_tokens = 0
+
+        for req in self.reqs:
+            input_ids.append(req.output_ids[-1])
+            seq_lens.append(req.seqlen)
+            req_pool_indices.append(req.req_pool_idx)
+
+        self.input_ids = torch.tensor(input_ids, dtype=torch.int64, device=self.device)
+        self.seq_lens = torch.tensor(seq_lens, dtype=torch.int64, device=self.device)
+        self.req_pool_indices = torch.tensor(
+            req_pool_indices, dtype=torch.int64, device=self.device
+        )
 
     def filter_batch(
         self,
@@ -240,9 +274,20 @@ class ScheduleBatch:
         chunked_req_to_exclude: Req | list[Req] | None = None,
     ) -> None:
         """Keep only ``keep_indices`` (default: the unfinished requests, minus
-        ``chunked_req_to_exclude``) and slice every per-request tensor accordingly."""
-        raise NotImplementedError(_TODO)
+        ``chunked_req_to_exclude``). Only ``reqs`` changes: the next ``prepare_for_*``
+        rebuilds the tensors."""
+        if keep_indices is not None:
+            self.reqs = [self.reqs[idx] for idx in keep_indices]
+            return
+        if chunked_req_to_exclude is None:
+            exclude = []
+        elif isinstance(chunked_req_to_exclude, list):
+            exclude = chunked_req_to_exclude
+        else:
+            exclude = [chunked_req_to_exclude]
+        self.reqs = [r for r in self.reqs if not r.finished() and r not in exclude]
 
     def merge_batch(self, other: ScheduleBatch) -> None:
-        """Append ``other``'s requests (and per-request tensors) to this batch."""
-        raise NotImplementedError(_TODO)
+        """Append ``other``'s requests to this batch. Only ``reqs`` changes: the next
+        ``prepare_for_decode`` rebuilds the tensors."""
+        self.reqs.extend(other.reqs)
