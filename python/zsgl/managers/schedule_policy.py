@@ -42,11 +42,19 @@ class SchedulePolicy:
     cached prefix first, upstream ``CacheAwarePolicy.LPM``) is optional."""
 
     def __init__(self, policy: str, tree_cache: BasePrefixCache) -> None:
-        raise NotImplementedError(_TODO)
+        self.policy = policy
+        self.tree_cache = tree_cache
 
     def calc_priority(self, waiting_queue: list[Req]) -> None:
         """Reorder ``waiting_queue`` in place."""
-        raise NotImplementedError(_TODO)
+        if self.policy == "fcfs":
+            return
+        elif self.policy == "lpm":
+            for req in waiting_queue:
+                req.init_next_round_input(self.tree_cache)
+            waiting_queue.sort(key=lambda r: len(r.prefix_indices), reverse=True)
+        else:
+            raise NotImplementedError(f"schedule policy {self.policy!r}")
 
 
 class AddReqResult(Enum):
@@ -67,11 +75,36 @@ class PrefillAdder:
         rem_chunk_tokens: int | None,
     ) -> None:
         """Attributes: ``can_run_list`` (admitted requests, in order), ``new_chunked_req``."""
-        raise NotImplementedError(_TODO)
+        self.page_size = page_size
+        self.tree_cache = tree_cache
+        self.token_to_kv_pool_allocator = token_to_kv_pool_allocator
+        self.running_batch = running_batch
+        self.new_token_ratio = new_token_ratio
+        self.rem_input_tokens = rem_input_tokens
+        self.rem_chunk_tokens = rem_chunk_tokens
+
+        self.can_run_list: list[Req] = []
+        self.new_chunked_req: Req | None = None
+
+        self.reserved_tokens = 0
+        if running_batch is not None:
+            for r in running_batch.reqs:
+                if not r.finished():
+                    rem = r.sampling_params.max_new_tokens - len(r.output_ids)
+                    start = r.kv_allocated_len
+                    end = start + int(rem * self.new_token_ratio)
+                    self.reserved_tokens += (
+                        (end + self.page_size - 1) // self.page_size
+                        - (start + self.page_size - 1) // self.page_size
+                    ) * self.page_size
 
     @property
     def rem_total_tokens(self) -> int:
-        raise NotImplementedError(_TODO)
+        return (
+            self.token_to_kv_pool_allocator.available_size()
+            + self.tree_cache.evictable_size()
+            - self.reserved_tokens
+        )
 
     def add_chunked_req(self, req: Req) -> Req | None:
         """Continue a chunked request: admit its next chunk; return it if still unfinished
@@ -81,4 +114,26 @@ class PrefillAdder:
     def add_one_req(self, req: Req, has_chunked_req: bool = False) -> AddReqResult:
         """Try to admit ``req`` (after ``init_next_round_input``); lock its prefix node when
         admitted."""
-        raise NotImplementedError(_TODO)
+        if self.can_run_list and req.extend_input_len > self.rem_input_tokens:
+            return AddReqResult.NO_TOKEN
+
+        prompt_start = len(req.prefix_indices)
+        prompt_end = prompt_start + req.extend_input_len
+
+        rem = req.sampling_params.max_new_tokens - len(req.output_ids)
+        end = prompt_end + int((rem - 1) * self.new_token_ratio)
+        need = (
+            (end + self.page_size - 1) // self.page_size
+            - (prompt_start + self.page_size - 1) // self.page_size
+        ) * self.page_size
+        if need > self.rem_total_tokens:
+            return AddReqResult.NO_TOKEN
+        self.tree_cache.inc_lock_ref(req.last_node)
+        if need > self.rem_total_tokens:
+            self.tree_cache.dec_lock_ref(req.last_node)
+            return AddReqResult.NO_TOKEN
+
+        self.can_run_list.append(req)
+        self.rem_input_tokens -= req.extend_input_len
+        self.reserved_tokens += need
+        return AddReqResult.CONTINUE

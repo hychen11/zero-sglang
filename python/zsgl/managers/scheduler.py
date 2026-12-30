@@ -34,7 +34,9 @@ import logging
 from dataclasses import dataclass
 
 from zsgl.engine_protocol import GenerateRequest, StepOutput
-from zsgl.managers.schedule_batch import Req, ScheduleBatch
+from zsgl.managers.schedule_batch import FINISH_ABORT, Req, ScheduleBatch
+from zsgl.managers.schedule_policy import AddReqResult, PrefillAdder
+from zsgl.mem_cache.common import release_kv_cache
 from zsgl.model_executor.forward_batch_info import ForwardBatch
 from zsgl.sampling.sampling_params import SamplingParams
 from zsgl.server_args import ServerArgs
@@ -197,26 +199,97 @@ class Scheduler:
         """Prefill first: if ``get_new_batch_prefill()`` yields a batch, run it (merge the
         previous prefill batch's finished-prefill requests into ``running_batch`` first);
         otherwise run a decode step of ``running_batch`` via ``update_running_batch``."""
-        raise NotImplementedError(_TODO)
+        new_batch = self.get_new_batch_prefill()
+        if new_batch is None:
+            return self.update_running_batch(self.running_batch)
+        else:
+            self.running_batch.merge_batch(new_batch)
+            return new_batch
 
     def get_new_batch_prefill(self) -> ScheduleBatch | None:
         """Admit waiting requests (and the next chunk of ``chunked_req``) with a
         ``PrefillAdder`` under the running-request, prefill-token, chunk and KV budgets;
         return a prepared EXTEND batch or ``None``."""
-        raise NotImplementedError(_TODO)
+        if not self.waiting_queue:
+            return None
+
+        self.running_batch.filter_batch()
+
+        self.policy.calc_priority(self.waiting_queue)
+        adder = PrefillAdder(
+            self.page_size,
+            self.tree_cache,
+            self.token_to_kv_pool_allocator,
+            self.running_batch,
+            self.new_token_ratio,
+            self.max_prefill_tokens,
+            self.chunked_prefill_size,
+        )
+
+        for req in self.waiting_queue:
+            if (
+                self.running_batch.batch_size() + len(adder.can_run_list)
+                >= self.max_running_requests
+            ):
+                break
+            req.init_next_round_input(self.tree_cache)
+            # judge if req can fit in KV
+            if adder.add_one_req(req) != AddReqResult.CONTINUE:
+                break
+
+        if not adder.can_run_list:
+            return None
+
+        self.waiting_queue = self.waiting_queue[len(adder.can_run_list) :]
+
+        batch = self._new_batch(adder.can_run_list)
+        batch.prepare_for_extend()
+        return batch
 
     def update_running_batch(self, batch: ScheduleBatch) -> ScheduleBatch | None:
         """Drop finished requests and ``prepare_for_decode``; ``None`` if nothing is left."""
-        raise NotImplementedError(_TODO)
+        batch.filter_batch()
+        if batch.is_empty():
+            return None
+        batch.prepare_for_decode()
+        return batch
 
     def process_batch_result(self, batch: ScheduleBatch, result: GenerationBatchResult) -> None:
         """Append each request's sampled token (skipping a still-chunked request), run
         ``check_finished``, ``stream_output``; release finished requests' KV
         (``release_kv_cache``); checkpoint a chunked request's prefix (S6/S7b)."""
-        raise NotImplementedError(_TODO)
+        for req, token in zip(batch.reqs, result.next_token_ids, strict=True):
+            req.output_ids.append(token)
+            req.check_finished()
+            self.stream_output(req)
+            if req.finished():
+                req.fill_ids = req.origin_input_ids + req.output_ids
+                release_kv_cache(
+                    req, self.tree_cache, self.token_to_kv_pool_allocator, self.req_to_token_pool
+                )
+        # then user batch.filter_batch() to remove finished reqs
 
     def abort(self, rid: str) -> None:
         """Abort a waiting, chunked or running request: mark it ``FINISH_ABORT``, release its
         KV without checkpointing and never schedule it again. Produces no ``StepOutput``
         (same as ``StubEngine``). Unknown rids are ignored."""
-        raise NotImplementedError(_TODO)
+        for i, req in enumerate(self.waiting_queue):
+            if req.rid == rid:
+                req.finished_reason = FINISH_ABORT()
+                del self.waiting_queue[i]
+                return
+        for batch in (self.running_batch, self.last_batch):
+            if batch is None:
+                continue
+            for req in batch.reqs:
+                if req.rid == rid and not req.finished():
+                    req.finished_reason = FINISH_ABORT()
+                    self._streamed_len.pop(rid, None)
+                    release_kv_cache(
+                        req,
+                        self.tree_cache,
+                        self.token_to_kv_pool_allocator,
+                        self.req_to_token_pool,
+                        checkpoint=False,
+                    )
+                    return
