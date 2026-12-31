@@ -34,6 +34,7 @@ Contract details the tests rely on:
 
 from __future__ import annotations
 
+import heapq
 import time  # noqa: F401  (use time.monotonic() for access / creation times)
 from typing import Any
 
@@ -71,19 +72,29 @@ class RadixKey:
 
     def __getitem__(self, idx: int | slice) -> Any:
         """``key[i]`` -> token id; ``key[a:b]`` -> ``RadixKey`` with the same ``extra_key``."""
-        raise NotImplementedError(_TODO)
+        if isinstance(idx, slice):
+            return RadixKey(self.token_ids[idx], self.extra_key)
+        return self.token_ids[idx]
 
     def page_aligned(self, page_size: int) -> RadixKey:
         """Truncate to the largest multiple of ``page_size``."""
-        raise NotImplementedError(_TODO)
+        size = len(self.token_ids) // page_size * page_size
+        return self[:size]
 
     def child_key(self, page_size: int = 1) -> Any:
-        """Hashable key for ``TreeNode.children``.
+        """return Hashable key for ``TreeNode.children``.
 
         Without ``extra_key``: the first token id when ``page_size == 1``, else the tuple
         of the first ``page_size`` token ids. With ``extra_key``: ``(extra_key, <that>)``.
         """
-        raise NotImplementedError(_TODO)
+        if page_size == 1:
+            tok = self.token_ids[0]
+        else:
+            tok = tuple(self.token_ids[:page_size])
+        if self.extra_key is None:
+            return tok
+        else:
+            return self.extra_key, tok
 
 
 class TreeNode:
@@ -97,16 +108,38 @@ class TreeNode:
     counter = 0
 
     def __init__(self, id: int | None = None, priority: int = 0) -> None:
-        raise NotImplementedError(_TODO)
+        self.id = TreeNode.counter if id is None else id
+        TreeNode.counter += 1
+
+        self.children = {}
+        self.parent = None
+
+        self.key = None
+        self.value = None
+        self.lock_ref = 0
+        self.last_access_time = time.monotonic()
+        self.creation_time = time.monotonic()
+        self.hit_count = 0
+        self.priority = priority
 
     @property
     def evicted(self) -> bool:
         """``value is None``."""
-        raise NotImplementedError(_TODO)
+        if self.value is None:
+            return True
+        return False
 
     def __lt__(self, other: TreeNode) -> bool:
         """Order by ``last_access_time`` (LRU heap)."""
-        raise NotImplementedError(_TODO)
+        return self.last_access_time < other.last_access_time
+
+
+def _match_len(a: RadixKey, b: RadixKey, page_size) -> int:
+    limit = min(len(a), len(b))
+    i = 0
+    while i < limit and a[i] == b[i]:
+        i += 1
+    return i // page_size * page_size
 
 
 class RadixCache(BasePrefixCache):
@@ -117,20 +150,51 @@ class RadixCache(BasePrefixCache):
         eviction_policy: str = "lru",
         disable: bool = False,
     ) -> None:
-        raise NotImplementedError(_TODO)
+        self.allocator = allocator
+        self.page_size = page_size
+        self.eviction_policy = eviction_policy
+        self.disable = disable
+        self.reset()
 
     @classmethod
     def create_simulated(
         cls, mock_allocator: AllocatorLike | None = None, page_size: int = 1
     ) -> RadixCache:
         """Construct without memory pools (tests / simulation), same name as upstream."""
-        raise NotImplementedError(_TODO)
+        return cls(allocator=mock_allocator, page_size=page_size)
 
     # ------------------------------------------------------------ public API
 
     def reset(self) -> None:
         """Back to an empty tree (frees nothing to the allocator)."""
-        raise NotImplementedError(_TODO)
+        self.root_node = TreeNode()
+        self.root_node.key = RadixKey([])
+        self.root_node.value = torch.empty(0, dtype=torch.int64)
+        self._evictable_size = 0
+        self._protected_size = 0
+
+    def _split_node(self, node: TreeNode, size: int) -> TreeNode:
+        parent = node.parent
+
+        # get new node
+        newKey = RadixKey(node.key.token_ids[:size], node.key.extra_key)
+        newValue = node.value[:size].clone()
+        # update old node
+        node.key.token_ids = node.key.token_ids[size:]
+        node.value = node.value[size:].clone()
+
+        newNode = TreeNode(priority=node.priority)
+        newNode.key = newKey
+        newNode.value = newValue
+        newNode.lock_ref = node.lock_ref
+        newNode.last_access_time = node.last_access_time
+
+        parent.children[newKey.child_key(self.page_size)] = newNode
+        newNode.parent = parent
+        newNode.children[node.key.child_key(self.page_size)] = node
+        node.parent = newNode
+
+        return newNode
 
     def match_prefix(self, params: MatchPrefixParams) -> MatchResult:
         """Longest cached prefix of ``params.key`` (after page alignment).
@@ -139,7 +203,24 @@ class RadixCache(BasePrefixCache):
         the matched prefix. Refreshes ``last_access_time`` along the path. An empty key or
         ``disable=True`` gives ``MatchResult(0, root_node)``.
         """
-        raise NotImplementedError(_TODO)
+        key = params.key.page_aligned(self.page_size)
+        if self.disable or len(key) == 0:
+            return MatchResult(0, self.root_node)
+
+        cur = self.root_node
+        matched = 0
+        while len(key) > 0:
+            child = cur.children.get(key.child_key(self.page_size))
+            if child is None:
+                break
+            n = _match_len(key, child.key, self.page_size)
+            if n < len(child.key):
+                child = self._split_node(child, n)
+            child.last_access_time = time.monotonic()
+            cur = child
+            matched += n
+            key = key[n:]
+        return MatchResult(matched, cur)
 
     def insert(self, params: InsertParams) -> InsertResult:
         """Insert ``key`` (page-aligned) with ``value`` truncated to the same length.
@@ -148,7 +229,46 @@ class RadixCache(BasePrefixCache):
         ``value=None`` stores the token ids as values. ``disable=True`` stores nothing and
         returns ``InsertResult(prefix_len=0)``.
         """
-        raise NotImplementedError(_TODO)
+        key = params.key.page_aligned(self.page_size)
+        value = params.value
+        if value is None:
+            value = torch.tensor(key.token_ids, dtype=torch.int64)
+        value = value[: len(key)]
+        if self.disable or len(key) == 0:
+            return InsertResult(0)
+
+        cur = self.root_node
+        matched = 0
+        while len(key) > 0:
+            child = cur.children.get(key.child_key(self.page_size))
+            if child is None:
+                break
+            n = _match_len(key, child.key, self.page_size)
+            if n < len(child.key):
+                child = self._split_node(child, n)
+            child.last_access_time = time.monotonic()
+            cur = child
+            matched += n
+            key = key[n:]
+            value = value[n:]
+        if len(key) > 0:
+            newNode = TreeNode(priority=params.priority)
+            newNode.key = key
+            newNode.value = value.clone()
+            newNode.parent = cur
+            cur.children[key.child_key(self.page_size)] = newNode
+            self._evictable_size += len(key)
+            cur = newNode
+        return InsertResult(matched, cur)
+
+    def getleaf(self, node: TreeNode) -> list[TreeNode]:
+        leaves = []
+        for child in node.children.values():
+            if child.children:
+                leaves.extend(self.getleaf(child))
+            elif child.lock_ref == 0:
+                leaves.append(child)
+        return leaves
 
     def evict(self, params: EvictParams) -> EvictResult:
         """Evict whole unlocked leaves, oldest ``last_access_time`` first (LRU), until at
@@ -156,28 +276,72 @@ class RadixCache(BasePrefixCache):
 
         A parent that becomes an unlocked leaf is a candidate within the same call.
         """
-        raise NotImplementedError(_TODO)
+        leaves = self.getleaf(self.root_node)
+        heapq.heapify(leaves)
+        evicted = 0
+        while evicted < params.num_tokens and leaves:
+            cur = heapq.heappop(leaves)
+            parent = cur.parent
+            n = len(cur.key)
+
+            self.allocator.free(cur.value)  # return slots
+            del parent.children[cur.key.child_key(self.page_size)]
+            self._evictable_size -= n
+            evicted += n
+
+            if parent is not self.root_node and not parent.children and parent.lock_ref == 0:
+                heapq.heappush(leaves, parent)
+        return EvictResult(evicted)
 
     def inc_lock_ref(self, node: TreeNode) -> IncLockRefResult:
         """Increment ``lock_ref`` on ``node`` and every ancestor below the root."""
-        raise NotImplementedError(_TODO)
+        cur = node
+        res = IncLockRefResult()
+        while cur.parent is not None:
+            if cur.lock_ref == 0:
+                n = len(cur.key)
+                self._evictable_size -= n
+                self._protected_size += n
+                res.delta -= n
+            cur.lock_ref += 1
+            cur = cur.parent
+        return res
 
     def dec_lock_ref(self, node: TreeNode) -> DecLockRefResult:
         """Inverse of ``inc_lock_ref``."""
-        raise NotImplementedError(_TODO)
+        cur = node
+        res = DecLockRefResult()
+        while cur.parent is not None:
+            assert cur.lock_ref > 0, "dec_lock_ref on an unlocked node"
+            if cur.lock_ref == 1:
+                n = len(cur.key)
+                self._evictable_size += n
+                self._protected_size -= n
+                res.delta += n
+            cur.lock_ref -= 1
+            cur = cur.parent
+        return res
 
     def evictable_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return self._evictable_size
 
     def protected_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return self._protected_size
 
     def total_size(self) -> int:
-        raise NotImplementedError(_TODO)
+        return self._protected_size + self._evictable_size
 
     def path_device_indices(self, node: TreeNode) -> torch.Tensor:
         """Concatenated values from the root down to ``node`` (empty int64 for the root)."""
-        raise NotImplementedError(_TODO)
+        res = []
+        cur = node
+        while cur.parent is not None:
+            res.append(cur.value)
+            cur = cur.parent
+        if not res:
+            return self.root_node.value
+        res.reverse()
+        return torch.cat(res)
 
     def checkpoint(self, req: ReqLike, *, up_to: int) -> None:
         """Insert ``req.fill_ids[:up_to]`` into the tree (old name: cache_unfinished_req).
@@ -196,7 +360,36 @@ class RadixCache(BasePrefixCache):
 
         ``req.kv_indices[L:up_to]`` stays owned by the request.
         """
-        raise NotImplementedError(_TODO)
+        if self.disable:
+            return
+
+        L = up_to // self.page_size * self.page_size
+        key = RadixKey(req.fill_ids[:L])
+
+        insert_res = self.insert(InsertParams(key, req.kv_indices[:L]))
+        prefix_len = insert_res.prefix_len
+
+        start = req.cache_protected_len
+        if prefix_len > start:
+            self.allocator.free(req.kv_indices[start:prefix_len])
+        match_res = self.match_prefix(MatchPrefixParams(key))
+        new_node = match_res.last_device_node
+        req.kv_indices[start:L] = self.path_device_indices(new_node)[start:L]
+        req.cache_protected_len = L
+        self.dec_lock_ref(req.last_node)
+        self.inc_lock_ref(new_node)
+        req.last_node = new_node
 
     def pretty_print(self) -> None:
-        raise NotImplementedError(_TODO)
+        self._print_node(self.root_node, 0)
+        print(
+            f"total={self.total_size()} evictable={self._evictable_size} protected={self._protected_size}"
+        )
+
+    def _print_node(self, node: TreeNode, depth: int) -> None:
+        for child in node.children.values():
+            print(
+                "  " * depth
+                + f"{child.key.token_ids} value={child.value.tolist()} lock={child.lock_ref}"
+            )
+            self._print_node(child, depth + 1)

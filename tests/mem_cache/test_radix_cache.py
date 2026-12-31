@@ -520,6 +520,19 @@ def test_disabled_cache():
     assert cache.evict(EvictParams(num_tokens=10)).num_tokens_evicted == 0
 
 
+def test_checkpoint_on_disabled_cache_is_noop():
+    """Nothing is stored, so every slot must stay the request's (it frees them itself)."""
+    alloc = FakeAllocator(64)
+    cache = RadixCache(allocator=alloc, page_size=1, disable=True)
+    kv = alloc.alloc(3)
+    req = FakeReq([1, 2, 3], kv.clone(), 0, cache.root_node)
+    cache.checkpoint(req, up_to=3)
+    assert req.cache_protected_len == 0
+    assert torch.equal(req.kv_indices, kv)
+    assert req.last_node is cache.root_node
+    assert alloc.freed_log == []
+
+
 def test_pretty_print_runs(capsys):
     cache, alloc = make()
     insert(cache, alloc, [1, 2, 3])
