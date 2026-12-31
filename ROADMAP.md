@@ -513,6 +513,7 @@ owner 写完后可对照 upstream 的 `test/registered/unit/mem_cache/test_radix
 - [ ] **7c-1 page_size > 1 端到端**：与 `PagedTokenToKVPoolAllocator` 配合，处理残页（`cache_protected_len` 之外、不进树的尾部由 `release_kv_cache` 释放）；对照 upstream `RadixKey.page_aligned` / `child_key`、`radix_cache.py::checkpoint` 里关于 `protect_prefix` 的注释、`mem_cache/allocator/paged.py::free`
 - [ ] **7c-2 驱逐策略变体**：抽出 `EvictionStrategy.get_priority(node)`，实现 LRU / LFU / FIFO / Priority（与 upstream `mem_cache/evict_policy.py` 的 `LRUStrategy`、`LFUStrategy`、`FIFOStrategy`、`PriorityStrategy` 同名）；用多轮对话 trace 比较命中率。upstream 还有 `TLRUStrategy`（尾延迟优化 LRU，arXiv:2510.15152）和 `SLRUStrategy`，读懂其一即可
 - [ ] **7c-3 HiCache 读穿（host 层）**：驱逐时把 KV 备份到 CPU pinned memory 而不是直接丢弃；`match_prefix` 返回 `host_hit_length`，命中 host 时先 load back 再 prefill。upstream 现在**没有独立的 `HiRadixCache` 文件**，HiCache 已合并进 `mem_cache/unified_radix_cache.py`（`load_back`、`write_backup_storage`、`init_load_back`）、`managers/cache_controller.py::HiCacheController`、`mem_cache/host_memory.py`；概念见 `z2s/part3/第3章_分层缓存.md`
+- [ ] **7c-4 `evict` 不再遍历整棵树**：7a 的版本每次 `evict` 都遍历全树收集没加锁的叶子，改成一直维护 `evictable_leaves` 集合。要同步更新的地方：`insert`（加入新节点，父节点移除）、`inc_lock_ref` 0→1（移除）、`dec_lock_ref` 1→0（是叶子则加入）、`evict`（移除，父节点可能加入）、`reset`（清空）。先用 benchmark 确认 `evict` 确实占时间再做；正确性由现有的 fuzz 测试保证，并在 `check_invariants` 里加一条：集合等于现算的结果
 
 **参考**
 - mini-sglang：`minisgl/kvcache/radix_cache.py`, `kvcache/base.py`, `scheduler/cache.py`, `scheduler/prefill.py::_try_allocate_one`
