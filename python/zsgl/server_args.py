@@ -45,6 +45,14 @@ class ServerArgs:
             self.chunked_prefill_size = None
         if self.page_size < 1:
             raise ValueError("page_size must be >= 1")
+        if self.chunked_prefill_size is not None:
+            # Chunks end on a page boundary, so a smaller budget would cut every chunk to 0.
+            for name in ("chunked_prefill_size", "max_prefill_tokens"):
+                if getattr(self, name) < self.page_size:
+                    raise ValueError(
+                        f"{name} ({getattr(self, name)}) must be >= page_size "
+                        f"({self.page_size}) when chunked prefill is on"
+                    )
         if self.engine not in ("naive", "scheduler"):
             raise ValueError(f"engine must be 'naive' or 'scheduler', got {self.engine!r}")
 

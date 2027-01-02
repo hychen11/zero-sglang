@@ -49,3 +49,15 @@ def test_server_args_cli_roundtrip():
     assert sa.model_path == "/m" and sa.page_size == 16 and sa.disable_radix_cache
     assert sa.chunked_prefill_size is None and sa.mem_fraction_static == 0.5
     assert sa.max_total_tokens == 4096 and sa.engine == "naive"
+
+
+@pytest.mark.parametrize("name", ["chunked_prefill_size", "max_prefill_tokens"])
+def test_server_args_chunk_budget_must_hold_a_page(name):
+    from zsgl.server_args import ServerArgs
+
+    args = {"page_size": 16, "chunked_prefill_size": 64, "max_prefill_tokens": 64}
+    with pytest.raises(ValueError, match=name):
+        ServerArgs(**{**args, name: 15})
+    ServerArgs(**{**args, name: 16})
+    # chunking off: the first request of a step may exceed max_prefill_tokens, so it is fine
+    ServerArgs(page_size=16, max_prefill_tokens=8)

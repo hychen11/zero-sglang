@@ -272,6 +272,26 @@ def test_duplicate_and_empty_requests_rejected(disable_radix):
         sched.add_request(greq("y", []))
 
 
+@pytest.mark.parametrize("disable_radix", CACHES)
+@pytest.mark.parametrize("page_size", [1, 4])
+def test_request_larger_than_kv_pool_rejected(disable_radix, page_size):
+    """A request that can never fit is rejected at once instead of blocking the queue; one
+    that fills the pool exactly still runs."""
+    sched, _ = make_scheduler(
+        disable_radix_cache=disable_radix, page_size=page_size, max_total_tokens=64
+    )
+    with pytest.raises(ValueError, match="KV slots"):
+        sched.add_request(greq("prompt", range(1, 101), max_new=1, ignore_eos=True))
+    with pytest.raises(ValueError, match="KV slots"):
+        sched.add_request(greq("output", range(1, 51), max_new=16, ignore_eos=True))
+    assert not sched.has_unfinished()
+    fits = greq("fits", range(1, 51), max_new=15, ignore_eos=True)  # 50 + 15 - 1 == 64
+    small = greq("small", [7, 8, 9], max_new=4, ignore_eos=True)
+    toks, reasons, _ = drive(sched, {0: [fits, small]}, max_steps=200)
+    assert_all_correct([fits, small], toks, reasons)
+    sched.check_memory()
+
+
 # ----------------------------------------------------------------------------- radix cache (S7b)
 
 

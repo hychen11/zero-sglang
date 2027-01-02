@@ -121,6 +121,15 @@ class Scheduler:
                 f"prompt of {len(req.input_ids)} tokens leaves no room under the context "
                 f"length {self.max_req_len}"
             )
+        # PrefillAdder reserves KV for the whole request, so one that exceeds the pool would
+        # never be admitted and would block the queue. The last output token needs no slot.
+        kv_need = len(req.input_ids) + max_new - 1
+        if kv_need > self.max_total_num_tokens:
+            raise ValueError(
+                f"request needs {kv_need} KV slots (prompt {len(req.input_ids)} + "
+                f"max_new_tokens {max_new} - 1), more than the pool has "
+                f"({self.max_total_num_tokens})"
+            )
         sp = SamplingParams(
             max_new_tokens=max_new,
             temperature=req.temperature,
@@ -204,15 +213,18 @@ class Scheduler:
             return self.update_running_batch(self.running_batch)
         else:
             self.running_batch.merge_batch(new_batch)
+            # A request whose prompt is not finished must not be decoded yet.
+            self.running_batch.filter_batch(chunked_req_to_exclude=self.chunked_req)
             return new_batch
 
     def get_new_batch_prefill(self) -> ScheduleBatch | None:
         """Admit waiting requests (and the next chunk of ``chunked_req``) with a
         ``PrefillAdder`` under the running-request, prefill-token, chunk and KV budgets;
         return a prepared EXTEND batch or ``None``."""
-        if not self.waiting_queue:
+        if not self.waiting_queue and not self.chunked_req:
             return None
 
+        # Drop finished requests so they free their max_running_requests slots.
         self.running_batch.filter_batch()
 
         self.policy.calc_priority(self.waiting_queue)
@@ -225,6 +237,11 @@ class Scheduler:
             self.max_prefill_tokens,
             self.chunked_prefill_size,
         )
+        # Continue the unfinished request first. It is in can_run_list but not in waiting_queue.
+        num_chunked = 0
+        if self.chunked_req is not None:
+            self.chunked_req = adder.add_chunked_req(self.chunked_req)
+            num_chunked = 1
 
         for req in self.waiting_queue:
             if (
@@ -234,13 +251,15 @@ class Scheduler:
                 break
             req.init_next_round_input(self.tree_cache)
             # judge if req can fit in KV
-            if adder.add_one_req(req) != AddReqResult.CONTINUE:
+            if adder.add_one_req(req, self.chunked_req is not None) != AddReqResult.CONTINUE:
                 break
 
         if not adder.can_run_list:
             return None
 
-        self.waiting_queue = self.waiting_queue[len(adder.can_run_list) :]
+        self.waiting_queue = self.waiting_queue[len(adder.can_run_list) - num_chunked :]
+        if adder.new_chunked_req is not None:
+            self.chunked_req = adder.new_chunked_req
 
         batch = self._new_batch(adder.can_run_list)
         batch.prepare_for_extend()
@@ -259,6 +278,10 @@ class Scheduler:
         ``check_finished``, ``stream_output``; release finished requests' KV
         (``release_kv_cache``); checkpoint a chunked request's prefix (S6/S7b)."""
         for req, token in zip(batch.reqs, result.next_token_ids, strict=True):
+            # Prompt not finished: the sampled token is meaningless, only cache the KV so far.
+            if req is self.chunked_req:
+                self.tree_cache.checkpoint(req, up_to=req.kv_allocated_len)
+                continue
             req.output_ids.append(token)
             req.check_finished()
             self.stream_output(req)
@@ -267,7 +290,7 @@ class Scheduler:
                 release_kv_cache(
                     req, self.tree_cache, self.token_to_kv_pool_allocator, self.req_to_token_pool
                 )
-        # then user batch.filter_batch() to remove finished reqs
+        # Finished requests stay in running_batch until the next step's filter_batch().
 
     def abort(self, rid: str) -> None:
         """Abort a waiting, chunked or running request: mark it ``FINISH_ABORT``, release its
@@ -278,6 +301,18 @@ class Scheduler:
                 req.finished_reason = FINISH_ABORT()
                 del self.waiting_queue[i]
                 return
+        req = self.chunked_req
+        if req is not None and req.rid == rid:
+            req.finished_reason = FINISH_ABORT()
+            release_kv_cache(
+                req,
+                self.tree_cache,
+                self.token_to_kv_pool_allocator,
+                self.req_to_token_pool,
+                checkpoint=False,
+            )
+            self.chunked_req = None
+            return
         for batch in (self.running_batch, self.last_batch):
             if batch is None:
                 continue
