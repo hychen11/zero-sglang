@@ -21,9 +21,8 @@ class ServerArgs:
     dtype: str = "auto"
     device: str = "cuda"
     load_format: str = "auto"  # auto | dummy
-    # which engine serves requests: the owner's batching Scheduler (S4) or the naive
-    # recompute engine (S1). Switch the default to "scheduler" once S4 lands.
-    engine: str = "naive"
+    # which engine serves requests: the batching Scheduler (S4) or the naive recompute engine (S1)
+    engine: str = "scheduler"
     attention_backend: str = "torch_native"
     # memory (S5)
     page_size: int = 1

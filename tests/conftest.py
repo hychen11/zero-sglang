@@ -5,16 +5,10 @@ Markers (declared in pyproject.toml):
 - ``multigpu`` skipped with fewer than two CUDA devices
 - ``model``    skipped when the local test model is missing
 
-Owner red tests (skipped until the owner's code lands; a test runs only when every owner
-marker it carries is enabled):
-
-- ``radix``    S7a radix tree           ``--run-radix``    / ``ZSGL_RUN_RADIX=1``
-- ``kv``       S5 pools / allocators    ``--run-kv``       / ``ZSGL_RUN_KV=1``
-- ``sched``    S4 scheduler             ``--run-sched``    / ``ZSGL_RUN_SCHED=1``
-- ``chunked``  S6 chunked prefill       ``--run-chunked``  / ``ZSGL_RUN_CHUNKED=1``
-- ``glue``     S7b release / alloc glue ``--run-glue``     / ``ZSGL_RUN_GLUE=1``
-
-``--run-owner`` (or ``ZSGL_RUN_OWNER=1``) enables all of them.
+Owner red tests: a marker listed in ``OWNER_MARKERS`` is skipped until the owner's code lands
+(enable with ``--run-<name>`` / ``ZSGL_RUN_<NAME>=1`` / ``--run-owner``); a test runs only when
+every listed marker it carries is enabled. ``radix``, ``kv``, ``sched``, ``chunked`` and ``glue``
+have landed, so they run by default and only serve for selection (``-m chunked``).
 """
 
 from __future__ import annotations
@@ -27,13 +21,8 @@ import pytest
 DEFAULT_TEST_MODEL = "~/models/Qwen3-0.6B"
 
 
-OWNER_MARKERS = {
-    "radix": "S7a radix tree",
-    "kv": "S5 memory pools / allocators / ChunkCache",
-    "sched": "S4 scheduler",
-    "chunked": "S6 chunked prefill",
-    "glue": "S7b release_kv_cache / allocation glue",
-}
+# name -> description of owner stages whose red tests are still skipped by default
+OWNER_MARKERS: dict[str, str] = {}
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

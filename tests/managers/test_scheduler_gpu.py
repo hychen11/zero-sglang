@@ -1,6 +1,6 @@
 """S4 / S6 / S7b red tests on the GPU with Qwen3-0.6B (fp32 so greedy is deterministic).
 
-Run: ``pytest -q tests/managers/test_scheduler_gpu.py --run-owner`` (needs CUDA + the model).
+Run: ``pytest -q tests/managers/test_scheduler_gpu.py`` (needs CUDA + the model).
 """
 
 from __future__ import annotations

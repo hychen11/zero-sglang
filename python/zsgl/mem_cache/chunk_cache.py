@@ -4,7 +4,7 @@ Upstream: ``sglang/srt/mem_cache/chunk_cache.py::ChunkCache`` (what ``--disable-
 selects; mini-sglang ``--cache naive``). Same interface as ``RadixCache`` so the scheduler
 never branches on the cache type.
 
-Red tests: ``tests/mem_cache/test_chunk_cache.py`` (``pytest --run-kv``).
+Red tests: ``tests/mem_cache/test_chunk_cache.py``.
 
 Semantics: nothing is ever cached, so
 

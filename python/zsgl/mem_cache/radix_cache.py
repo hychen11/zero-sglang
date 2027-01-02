@@ -1,10 +1,8 @@
 """Radix-tree prefix cache (S7a) -- 👤 OWNER-WRITTEN. Agents must not implement this file.
 
-This is the skeleton delivered in S0: signatures and contracts only, every body raises
-``NotImplementedError``. The spec is ROADMAP.md "Stage 7 / 7a 接口规格"; the red tests in
-``tests/mem_cache/test_radix_cache.py`` pin the behaviour. Run them with::
-
-    pytest -q tests/mem_cache --run-radix        # or ZSGL_RUN_RADIX=1 pytest ...
+The spec is ROADMAP.md "Stage 7 / 7a 接口规格"; the red tests in
+``tests/mem_cache/test_radix_cache.py`` pin the behaviour. Run them with
+``pytest -q tests/mem_cache -m radix``.
 
 If a test exposes a bug, agents add a failing test and leave the fix to the owner.
 
@@ -53,8 +51,6 @@ from zsgl.mem_cache.base_prefix_cache import (
     MatchResult,
     ReqLike,
 )
-
-_TODO = "Stage 7a: written by the owner (see ROADMAP.md)"
 
 
 class RadixKey:

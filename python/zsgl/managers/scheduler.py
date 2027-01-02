@@ -15,8 +15,7 @@ Ownership:
   ``process_batch_result``, ``abort`` (plus everything they call in ``schedule_batch.py``,
   ``schedule_policy.py`` and ``mem_cache/``).
 
-Red tests: ``tests/managers/test_scheduler.py`` (``pytest --run-sched``; add ``--run-kv``,
-``--run-radix``, ``--run-chunked``, ``--run-glue`` as the parts land, or ``--run-owner``).
+Red tests: ``tests/managers/test_scheduler.py``.
 
 State the owner's methods work with:
 
@@ -42,8 +41,6 @@ from zsgl.sampling.sampling_params import SamplingParams
 from zsgl.server_args import ServerArgs
 
 logger = logging.getLogger(__name__)
-
-_TODO = "Stage 4: written by the owner (see ROADMAP.md)"
 
 
 @dataclass

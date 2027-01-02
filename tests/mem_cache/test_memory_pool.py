@@ -1,6 +1,6 @@
 """S5 red tests: ReqToTokenPool and MHATokenToKVPool (owner: python/zsgl/mem_cache/memory_pool.py).
 
-Run: ``pytest -q tests/mem_cache/test_memory_pool.py --run-kv``
+Run: ``pytest -q tests/mem_cache/test_memory_pool.py``
 """
 
 from __future__ import annotations

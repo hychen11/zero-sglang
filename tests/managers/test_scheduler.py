@@ -6,10 +6,7 @@ Owner code under test: ``managers/scheduler.py`` (the owner methods), ``schedule
 the S7a tree. The model is ``tests/utils/dummy_runner.py``: outputs are a function of the
 sequence read back from the KV slots, so any KV mix-up changes the tokens.
 
-Run, as the pieces land::
-
-    pytest -q tests/managers --run-sched --run-kv --run-glue            # ChunkCache variants
-    pytest -q tests/managers --run-owner                                 # + radix + chunked
+Run: ``pytest -q tests/managers -m "not gpu"``
 """
 
 from __future__ import annotations

@@ -48,7 +48,7 @@ def test_server_args_cli_roundtrip():
     )
     assert sa.model_path == "/m" and sa.page_size == 16 and sa.disable_radix_cache
     assert sa.chunked_prefill_size is None and sa.mem_fraction_static == 0.5
-    assert sa.max_total_tokens == 4096 and sa.engine == "naive"
+    assert sa.max_total_tokens == 4096 and sa.engine == "scheduler"
 
 
 @pytest.mark.parametrize("name", ["chunked_prefill_size", "max_prefill_tokens"])

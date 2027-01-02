@@ -3,8 +3,7 @@
 Upstream: ``sglang/srt/managers/schedule_policy.py`` (``SchedulePolicy``, ``PrefillAdder``,
 ``AddReqResult``).
 
-Red tests: ``tests/managers/test_schedule_policy.py`` and the scheduler tests
-(``pytest --run-sched``; chunked prefill also ``--run-chunked``).
+Red tests: ``tests/managers/test_scheduler.py`` (chunked prefill: ``-m chunked``).
 
 Budgets ``PrefillAdder`` must respect when admitting a request:
 
@@ -33,8 +32,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from zsgl.managers.schedule_batch import Req, ScheduleBatch
     from zsgl.mem_cache.base_prefix_cache import BasePrefixCache
-
-_TODO = "Stage 4: written by the owner (see ROADMAP.md)"
 
 
 class SchedulePolicy:

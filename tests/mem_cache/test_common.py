@@ -1,7 +1,6 @@
 """S7b red tests: ``release_kv_cache`` and ``evict_from_tree_cache`` (owner: mem_cache/common.py).
 
-Run: ``pytest -q tests/mem_cache/test_common.py --run-glue --run-kv`` (radix cases also
-``--run-radix``), or ``--run-owner``.
+Run: ``pytest -q tests/mem_cache/test_common.py ``
 
 The other helpers in ``common.py`` (``alloc_for_extend`` ...) are suggested seams only; they
 are exercised through the scheduler tests in ``tests/managers``.

@@ -1,6 +1,6 @@
 """S5 red tests: ChunkCache (owner: python/zsgl/mem_cache/chunk_cache.py).
 
-Run: ``pytest -q tests/mem_cache/test_chunk_cache.py --run-kv``
+Run: ``pytest -q tests/mem_cache/test_chunk_cache.py``
 """
 
 from __future__ import annotations

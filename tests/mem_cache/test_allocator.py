@@ -1,6 +1,6 @@
 """S5 red tests: KV slot allocators (owner: python/zsgl/mem_cache/allocator.py).
 
-Run: ``pytest -q tests/mem_cache/test_allocator.py --run-kv``
+Run: ``pytest -q tests/mem_cache/test_allocator.py``
 
 Ported in spirit from mini-sglang ``tests/core/test_cache_allocate.py`` and upstream's paged
 allocator semantics (``alloc_extend`` / ``alloc_decode`` keep position j at in-page offset

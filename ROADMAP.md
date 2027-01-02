@@ -38,13 +38,13 @@
 | S1 | ✅ agent：Qwen3 前向、权重加载、朴素（重算）生成；bf16 prefill logits 与 HF 逐位一致，fp32 greedy 与 HF `generate` 逐 token 一致 |
 | S2 | ✅ agent 部分：`SamplingParams` / `Sampler` / `Req` / attention backend 的 KV 路径（用测试用 fake pool 验证）；`MHATokenToKVPool` 归 owner（S5） |
 | S3 | ✅ agent：HTTP 服务（`/generate`、`/v1/completions`、`/v1/chat/completions`，流式、并发、断连 abort），`python -m zsgl` |
-| S4 | 🟡 agent 部分完成（`ForwardBatch`、`ModelRunner`、`Scheduler` 接线 / `step` / `run_batch`、`Engine`、`benchmark/offline/bench.py`）；**owner 部分：骨架 + 红色测试已就绪** |
-| S5 | 🟡 agent 部分完成（显存 profiling、`init_memory_pool` 接线）；**owner 部分：骨架 + 红色测试已就绪** |
-| S6 | 🟡 owner：红色测试已就绪 |
-| S7a / S7b | 🟡 owner：骨架 + 红色测试已就绪 |
-| S8–S14 | ⏸ 等 owner 的 S4 / S5 落地后再做 |
+| S4 | ✅ 2026-12：owner 写调度核心，agent 写 `ForwardBatch`、`ModelRunner`、`Engine` 和 `benchmark/offline/bench.py`；`ServerArgs.engine` 默认改为 `scheduler` |
+| S5 | ✅ 2026-12：owner 写内存池、allocator、`ChunkCache`，agent 写显存 profiling |
+| S6 | ✅ 2027-01-01 owner：chunked prefill |
+| S7a / S7b | ✅ 2026-12 owner：radix tree 与胶水 |
+| S8–S14 | ⏳ 下一步是 S8（FlashInfer） |
 
-当前 `pytest -q`：96 passed、131 skipped（owner 红色测试）。owner 红色测试已经用一份没有提交的参考实现验证过（全部通过），并做过变异测试，详见 `OWNER_GUIDE.md`。学习笔记和交互式代码浏览器（`sglang-omni-learning/`）只放在 `explorer-standalone` 分支，引擎分支不包含它们。
+当前 `pytest -q`：全部通过，owner 红色测试已进入默认运行和 CI。这些测试写好时曾用一份没有提交的参考实现验证过（全部通过），并做过变异测试，详见 `OWNER_GUIDE.md`。学习笔记和交互式代码浏览器（`sglang-omni-learning/`）只放在 `explorer-standalone` 分支，引擎分支不包含它们。
 
 ## 命名与目录约定：向 SGLang 看齐
 
@@ -468,7 +468,7 @@ S5 的 `ChunkCache`（不共享前缀）也实现这个接口，所以 S4/S5 从
 
 #### 7a 红色测试清单（🤖 agent，W1 Day 1–2 先写完，owner 对着红灯写代码）
 
-> **已在 S0 交付**：`tests/mem_cache/test_radix_cache.py`（38 个测试，默认 skip）。运行：`pytest -q tests/mem_cache --run-radix`（或 `ZSGL_RUN_RADIX=1`）。建议顺序和规则见 `tests/mem_cache/README.md`。S7a 完成后删掉 `tests/conftest.py` 中的 radix 门控，让它进入默认测试和 CI。
+> **已在 S0 交付**：`tests/mem_cache/test_radix_cache.py`（38 个测试，当时默认 skip，现已默认运行）。运行：`pytest -q tests/mem_cache -m radix`（或 `ZSGL_RUN_RADIX=1`）。建议顺序和规则见 `tests/mem_cache/README.md`。S7a 完成后删掉 `tests/conftest.py` 中的 radix 门控，让它进入默认测试和 CI。
 
 `tests/mem_cache/fake_allocator.py`：`FakeAllocator(size, page_size)`，`alloc(n) -> Tensor`、`free(indices)`；记录所有被 free 的 index，**重复 free 或 free 未分配的 index 立即断言失败**；`num_free()`。
 
@@ -537,15 +537,15 @@ owner 写完后可对照 upstream 的 `test/registered/unit/mem_cache/test_radix
 
 ### Stage 6 — Chunked Prefill 👤 owner · W1 D6–D7（可能滑到 W2 Mon–Tue）
 
-- [ ] 完成（红色测试已就绪：`pytest tests/managers --run-owner -m chunked`）
+- [x] 完成（2027-01-01；测试：`pytest tests/managers -m chunked`）
 
 **依赖的接口**（S4）：`PrefillAdder`（token budget 逻辑）、`Req` 的 `prefix_indices` / `extend_input_len` / `fill_ids`、`Scheduler.get_new_batch_prefill()` 和 `process_batch_result()` 的边界。S5 合入后再补 page_size > 1 的测试；S7b 时在每个 chunk 结束处调用 `RadixCache.checkpoint(req, up_to=...)`（旧名 `cache_unfinished_req`），并补与 radix 交互的测试。
 
 **目标**：长 prompt 切块 prefill，限制单步 token 数与峰值显存。
 
 **要做**
-- [ ] `Scheduler.chunked_req`：未 prefill 完的请求不采样、不进 decode，下一轮继续
-- [ ] `PrefillAdder` 按 `--chunked-prefill-size`（SGLang 参数名）切块
+- [x] `Scheduler.chunked_req`：未 prefill 完的请求不采样、不进 decode，下一轮继续
+- [x] `PrefillAdder` 按 `--chunked-prefill-size`（SGLang 参数名）切块
 
 **参考**
 - mini-sglang：`minisgl/scheduler/prefill.py`（`ChunkedReq`, `PrefillAdder`）、`docs/features.md#chunked-prefill`

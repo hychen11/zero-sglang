@@ -1,6 +1,6 @@
 # Owner 手写指南（S4 / S5 / S6 / S7a / S7b）
 
-agent 部分（S1、S2 的模型侧、S3、ModelRunner、Engine）已经实现，测试全绿。剩下的就是本文列出的手写部分：它们都是只有签名和 docstring 的骨架，函数体是 `raise NotImplementedError`，对应的红色测试共 **131 个**，默认 skip。
+**本文列出的手写部分已全部完成，131 个红色测试全绿，并已进入默认运行和 CI。** 下面的顺序、约定保留作参考。
 
 > 这些红色测试已经用一份一次性参考实现（没有提交）跑过，212 个测试全部通过。也做过变异测试：故意注入"漏释放尾部、prefix 没写进 row、paged decode 不换页、忽略 KV 预算、abort 泄漏、先 decode 后 prefill、准入时不加锁、batch 不过滤"等 bug，每种都会让若干测试失败。所以测试变红，基本可以认为是实现有问题；如果你认为是测试本身写错了，告诉 agent。
 
@@ -8,23 +8,18 @@ agent 部分（S1、S2 的模型侧、S3、ModelRunner、Engine）已经实现�
 
 | 步骤 | 写什么 | 文件 | 测试命令 | 数量 |
 |---|---|---|---|---|
-| 1 | **S5** `ReqToTokenPool`、`MHATokenToKVPool` | `mem_cache/memory_pool.py` | `pytest -q tests/mem_cache/test_memory_pool.py --run-kv` | 9 |
-| 2 | **S5** `TokenToKVPoolAllocator`、`PagedTokenToKVPoolAllocator` | `mem_cache/allocator.py` | `pytest -q tests/mem_cache/test_allocator.py --run-kv` | 17 |
-| 3 | **S5** `ChunkCache` | `mem_cache/chunk_cache.py` | `pytest -q tests/mem_cache/test_chunk_cache.py --run-kv` | 2 |
-| 4 | **S7a** radix tree | `mem_cache/radix_cache.py` | `pytest -q tests/mem_cache/test_radix_cache.py --run-radix` | 33 |
-| 5 | **S7b** `release_kv_cache`、`evict_from_tree_cache`（以及你自己需要的 alloc 辅助函数） | `mem_cache/common.py` | `pytest -q tests/mem_cache/test_common.py --run-kv --run-glue --run-radix` | 7 |
-| 6 | **S4** `Req.init_next_round_input`、`ScheduleBatch.prepare_for_extend/decode`、`filter_batch`、`merge_batch`、`SchedulePolicy`、`PrefillAdder`、`Scheduler` 的 5 个 owner 方法 | `managers/schedule_batch.py`、`managers/schedule_policy.py`、`managers/scheduler.py` | `pytest -q tests/managers --run-sched --run-kv --run-glue -m "not radix and not chunked"` | 18 |
-| 7 | S4 + radix 联调 | 同上 | `pytest -q tests/managers --run-sched --run-kv --run-glue --run-radix -m "not chunked"` | +24 |
-| 8 | **S6** chunked prefill | `PrefillAdder.add_chunked_req`，以及 scheduler 里的 `chunked_req` 分支 | `pytest -q tests/managers --run-owner -m "not gpu"` | +14 |
-| 9 | GPU 端到端（Qwen3-0.6B，fp32） | — | `pytest -q tests/managers/test_scheduler_gpu.py --run-owner` | 7 |
-| 10 | 全部 | — | `pytest -q --run-owner` | 131 + 已有的绿灯测试 |
+| 1 | **S5** `ReqToTokenPool`、`MHATokenToKVPool` | `mem_cache/memory_pool.py` | `pytest -q tests/mem_cache/test_memory_pool.py` | 9 |
+| 2 | **S5** `TokenToKVPoolAllocator`、`PagedTokenToKVPoolAllocator` | `mem_cache/allocator.py` | `pytest -q tests/mem_cache/test_allocator.py` | 17 |
+| 3 | **S5** `ChunkCache` | `mem_cache/chunk_cache.py` | `pytest -q tests/mem_cache/test_chunk_cache.py` | 2 |
+| 4 | **S7a** radix tree | `mem_cache/radix_cache.py` | `pytest -q tests/mem_cache/test_radix_cache.py` | 33 |
+| 5 | **S7b** `release_kv_cache`、`evict_from_tree_cache`（以及你自己需要的 alloc 辅助函数） | `mem_cache/common.py` | `pytest -q tests/mem_cache/test_common.py` | 7 |
+| 6 | **S4** `Req.init_next_round_input`、`ScheduleBatch.prepare_for_extend/decode`、`filter_batch`、`merge_batch`、`SchedulePolicy`、`PrefillAdder`、`Scheduler` 的 5 个 owner 方法 | `managers/schedule_batch.py`、`managers/schedule_policy.py`、`managers/scheduler.py` | `pytest -q tests/managers -m "not radix and not chunked"` | 18 |
+| 7 | S4 + radix 联调 | 同上 | `pytest -q tests/managers -m "not chunked"` | +24 |
+| 8 | **S6** chunked prefill | `PrefillAdder.add_chunked_req`，以及 scheduler 里的 `chunked_req` 分支 | `pytest -q tests/managers -m "not gpu"` | +14 |
+| 9 | GPU 端到端（Qwen3-0.6B，fp32） | — | `pytest -q tests/managers/test_scheduler_gpu.py` | 7 |
+| 10 | 全部 | — | `pytest -q` | 131 + 已有的绿灯测试 |
 
-每个开关也可以用环境变量打开，例如 `ZSGL_RUN_KV=1`；`--run-owner` 会打开全部开关。一个测试只有在它带的所有 owner marker 都打开时才会运行，比如 scheduler 的 radix 用例同时要求 `sched`、`kv`、`glue`、`radix` 四个都打开。
-
-## 写完之后
-
-1. 某个 Stage 全绿后，把它的 marker 从 `tests/conftest.py` 的 `OWNER_MARKERS` 里删掉，这些测试就会进入默认运行和 CI。
-2. S4 完成后，把 `server_args.py` 里 `engine` 的默认值从 `"naive"` 改成 `"scheduler"`。然后跑 `python -m zsgl` 和 `python benchmark/offline/bench.py --engine scheduler`，后者就是 S4 的验收项（256 条序列，输入和输出长度都在 100–1024 之间）。
+用 `-m radix`（或 `kv` / `sched` / `chunked` / `glue`）可以只跑某个 Stage 的测试。`ServerArgs.engine` 默认已改成 `"scheduler"`。
 
 ## 一步 `step()` 里发生了什么
 

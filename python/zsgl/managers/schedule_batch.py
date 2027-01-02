@@ -7,7 +7,7 @@ Ownership in this file:
 * 👤 owner (S4 / S6 / S7b): ``Req.init_next_round_input`` and the ``ScheduleBatch`` methods
   ``prepare_for_extend``, ``prepare_for_decode``, ``filter_batch``, ``merge_batch``.
 
-Red tests: ``tests/managers`` (``pytest --run-sched``).
+Red tests: ``tests/managers``.
 """
 
 from __future__ import annotations

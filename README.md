@@ -11,8 +11,8 @@ tests and experiments, is agent work.
 
 ```bash
 python -m zsgl --model-path ~/models/Qwen3-0.6B             # OpenAI-compatible server on :30000
-python -m zsgl --engine scheduler ...                       # once the owner's S4/S5 land
-python benchmark/offline/bench.py --engine naive --num-seqs 2 --max-len 32
+python -m zsgl --engine naive ...                           # recompute baseline without KV cache
+python benchmark/offline/bench.py                           # offline throughput (256 seqs)
 ```
 
 ## Setup
@@ -32,15 +32,13 @@ The test model defaults to `~/models/Qwen3-0.6B`; override with `ZSGL_TEST_MODEL
 pytest -q                                   # everything that can run here; GPU/model tests auto-skip
 pytest -q -m "not gpu and not multigpu and not model"   # exactly what CI runs (CPU only)
 pytest -q -m gpu                            # GPU + local model tests
-pytest -q --run-owner                       # + every owner red test (S4/S5/S6/S7a/S7b)
-pytest -q tests/mem_cache --run-radix       # one group: --run-radix/--run-kv/--run-sched/--run-chunked/--run-glue
+pytest -q -m chunked                        # one stage: radix / kv / sched / chunked / glue
 ```
 
 Markers: `gpu`, `multigpu`, `model` skip themselves when the hardware or model is
-missing; the owner markers `radix`, `kv`, `sched`, `chunked`, `glue` are skipped unless
-enabled (`--run-<name>` / `ZSGL_RUN_<NAME>=1` / `--run-owner`), because they stay red until
-the owner's code lands. Once a stage is done its marker is removed from
-`OWNER_MARKERS` in `tests/conftest.py` and it joins the default run.
+missing. `radix`, `kv`, `sched`, `chunked`, `glue` select the tests of one owner stage. Red
+tests for a stage that has not landed can be skipped by listing its marker in `OWNER_MARKERS`
+in `tests/conftest.py`.
 
 GPU numbering: `nvidia-smi` lists GPUs in PCI order (here 0 = RTX 4060, 1 = RTX 5090)
 while CUDA defaults to fastest-first (cuda:0 = RTX 5090). Pin a card with
@@ -52,7 +50,7 @@ while CUDA defaults to fastest-first (cuda:0 = RTX 5090). Pin a card with
 python/zsgl/
   engine_protocol.py        # server <-> engine contract (S3 develops against tests/utils/stub_engine.py)
   managers/                 # scheduler.py, schedule_batch.py, schedule_policy.py (owner core, S4/S6),
-                            # naive_engine.py (recompute baseline until S4 lands)
+                            # naive_engine.py (recompute baseline)
   mem_cache/                # base_prefix_cache.py (interface); owner: memory_pool.py, allocator.py,
                             # chunk_cache.py (S5), radix_cache.py (S7a), common.py (S7b)
   model_executor/           # ModelRunner, ForwardBatch, CUDA graph (S4, S9)

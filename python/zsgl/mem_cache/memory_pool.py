@@ -5,7 +5,7 @@ Upstream: ``sglang/srt/mem_cache/memory_pool.py`` (``ReqToTokenPool``, ``KVCache
 
     req_to_token[req_pool_idx, position]  ->  KV slot id  ->  k_buffer[layer][slot], v_buffer[layer][slot]
 
-Red tests: ``tests/mem_cache/test_memory_pool.py`` (``pytest --run-kv``).
+Red tests: ``tests/mem_cache/test_memory_pool.py``.
 
 Contracts the rest of the code (attention backend, ModelRunner, tests) relies on:
 
@@ -27,8 +27,6 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 import torch
-
-_TODO = "Stage 5: written by the owner (see ROADMAP.md)"
 
 
 class ReqToTokenPool:

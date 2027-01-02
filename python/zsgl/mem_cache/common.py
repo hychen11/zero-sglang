@@ -5,8 +5,7 @@ Upstream: ``sglang/srt/mem_cache/common.py`` (``evict_from_tree_cache``, ``alloc
 ``release_kv_cache``). These are suggested seams; the owner may restructure them as long as
 the scheduler-level red tests (``tests/managers``) pass.
 
-Red tests: ``tests/mem_cache/test_common.py`` (``pytest --run-glue``, plus ``--run-kv`` /
-``--run-radix`` for the parts they use).
+Red tests: ``tests/mem_cache/test_common.py``.
 
 Request fields involved (see ``zsgl.managers.schedule_batch.Req``): ``req_pool_idx``,
 ``kv_indices`` (view of the request's ``req_to_token`` row), ``prefix_indices``,
@@ -25,8 +24,6 @@ from zsgl.mem_cache.base_prefix_cache import EvictParams
 if TYPE_CHECKING:
     from zsgl.managers.schedule_batch import Req, ScheduleBatch
     from zsgl.mem_cache.base_prefix_cache import BasePrefixCache
-
-_TODO = "Stage 7b: written by the owner (see ROADMAP.md)"
 
 
 def evict_from_tree_cache(tree_cache: BasePrefixCache, allocator, num_tokens: int) -> None:

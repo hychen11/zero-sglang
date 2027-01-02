@@ -3,7 +3,7 @@
 Upstream: ``sglang/srt/mem_cache/allocator/token.py::TokenToKVPoolAllocator`` and
 ``allocator/paged.py::PagedTokenToKVPoolAllocator``.
 
-Red tests: ``tests/mem_cache/test_allocator.py`` (``pytest --run-kv``). Both classes must
+Red tests: ``tests/mem_cache/test_allocator.py``. Both classes must
 also satisfy ``base_prefix_cache.AllocatorLike`` (``page_size`` + ``free``), so the radix
 tree can hand evicted slots back.
 

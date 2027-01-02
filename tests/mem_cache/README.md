@@ -6,12 +6,11 @@ and the order to implement them in. This file covers the radix suite.
 ## Radix cache (Stage 7a)
 
 `test_radix_cache.py` specifies the owner's `python/zsgl/mem_cache/radix_cache.py`.
-The tests are written first and stay red until the tree is implemented, so they are
-skipped by default. Run them with:
+The tests were written first; the tree is implemented now, so they run by default:
 
 ```bash
-pytest -q tests/mem_cache --run-radix          # or: ZSGL_RUN_RADIX=1 pytest -q tests/mem_cache
-pytest -q tests/mem_cache --run-radix -k split # one group at a time
+pytest -q tests/mem_cache -m radix
+pytest -q tests/mem_cache -m radix -k split # one group at a time
 ```
 
 Suggested order: `radix_key` / `child_key` -> `insert_then_match` / `split` /
@@ -27,5 +26,4 @@ Suggested order: `radix_key` / `child_key` -> `insert_then_match` / `split` /
 
 Rules: agents own these tests and must not implement `radix_cache.py`. If a test turns
 out to be wrong, fix the test (and say so in the PR); if the tree has a bug, add a
-failing test and leave the fix to the owner. When a stage is complete, remove its marker from
-`OWNER_MARKERS` in `tests/conftest.py` so its tests join the default run and CI.
+failing test and leave the fix to the owner.

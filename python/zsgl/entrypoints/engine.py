@@ -3,8 +3,8 @@
     engine = Engine(model_path="~/models/Qwen3-0.6B")
     outs = engine.generate(["The capital of France is"], {"max_new_tokens": 16, "temperature": 0})
 
-Drives an ``EngineProtocol`` implementation in-process: the naive engine (``engine="naive"``,
-default until S4 lands) or the owner's ``Scheduler`` (``engine="scheduler"``).
+Drives an ``EngineProtocol`` implementation in-process: the owner's ``Scheduler``
+(``engine="scheduler"``, the default) or the naive engine (``engine="naive"``).
 """
 
 from __future__ import annotations

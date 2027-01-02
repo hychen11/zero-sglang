@@ -1,8 +1,6 @@
 """S7a red tests for the owner's RadixCache (python/zsgl/mem_cache/radix_cache.py).
 
-Skipped by default. Run them with:
-
-    pytest -q tests/mem_cache --run-radix        # or: ZSGL_RUN_RADIX=1 pytest -q tests/mem_cache
+Run: ``pytest -q tests/mem_cache -m radix``
 
 Everything here runs on CPU in milliseconds and needs no model. The spec is the
 "Stage 7 / 7a" section of ROADMAP.md plus the docstrings in radix_cache.py.
