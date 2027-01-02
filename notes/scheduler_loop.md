@@ -38,7 +38,7 @@ step()
 | `get_new_batch_prefill` | 过滤、排序、逐个准入、移出队列、分配 KV | 遇到第一个放不下的就停 |
 | `update_running_batch` | 过滤、空了返回 `None`、`prepare_for_decode` | 必须先过滤 |
 | `process_batch_result` | 追加 token → `check_finished` → `stream_output` → 释放 | 顺序不能换 |
-| `abort` | 等待中的移出队列，运行中的释放 KV | 两种情况处理不同 |
+| `abort` | 等待中的移出队列，其他的释放 KV | 三种情况处理不同 |
 
 - `get_new_batch_prefill` 先 `filter_batch()`，否则已结束的请求还占着 `max_running_requests` 的名额。
 - 因为遇到放不下的就停，准入的一定是队列最前面连续的几个，所以可以直接切片：`waiting_queue[len(can_run_list) - num_chunked:]`，要减掉不来自队列的 `chunked_req`。
@@ -56,12 +56,7 @@ return new_batch
 
 它成立，是因为 `merge_batch` 和 `filter_batch` 只改 `reqs`，tensor 要到下一次 `prepare_for_decode` 才重建，那时 prefill 已经跑完。
 
-第二行是 S6 加的。一个 prompt 会分几步 prefill，只并入、不去掉的话有两个问题：
-
-- 每一块都并入一次，同一个请求在 `running_batch` 里重复出现。
-- 没 prefill 完、还没有输出 token 的请求，会被当成运行中的拿去 decode。
-
-例子见 [batch_flow.md](batch_flow.md)。
+第二行是 S6 加的，为什么要去掉、去掉的是谁，见 [batch_flow.md](batch_flow.md) 第 5、6 节。
 
 SGLang 是等 prefill 跑完，**下一步开头**再把 `last_batch` 并进来，效果一样：
 
@@ -74,11 +69,12 @@ if last is not None and last.forward_mode == ForwardMode.EXTEND:
 
 这种写法要判断 `EXTEND`，因为上一步是 decode 时，`last_batch` 就是 `running_batch` 自己，再并一次就重复了。
 
-## 4. `abort` 的两种情况
+## 4. `abort` 的三种情况
 
 | 请求在哪 | 有 KV 吗 | 怎么做 |
 |---|---|---|
 | `waiting_queue` | 没有，也没持锁 | 标记 `FINISH_ABORT`，移出队列 |
+| `chunked_req`（prompt 没算完） | 有 | 同下，再把 `self.chunked_req` 设为 `None` |
 | `running_batch` / `last_batch` | 有 | 标记 `FINISH_ABORT`，`release_kv_cache(checkpoint=False)` |
 
 - 等待中的不能调用 `release_kv_cache`：它的 `last_node` 可能有值，但没有加锁，会多解一次锁。

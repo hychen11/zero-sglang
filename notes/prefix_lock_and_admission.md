@@ -54,6 +54,8 @@ need = 20（没命中的 prompt）+ 49（输出，最后一个不占 KV）= 69
 | `init_next_round_input` | 只查询，设置 `last_node`，**不加锁** |
 | `add_one_req` 准入 | `inc_lock_ref(req.last_node)`，锁一直保留 |
 | `add_one_req` 第二次检查不通过 | `dec_lock_ref(req.last_node)` |
+| `checkpoint` | 换锁：解开旧节点，锁住新的最深节点 |
+| `add_chunked_req`（S6） | 不再加锁，一直持有之前的锁 |
 | 请求结束或 abort | `release_kv_cache` 里 `dec_lock_ref` |
 
 ## 5. 容易写错的地方

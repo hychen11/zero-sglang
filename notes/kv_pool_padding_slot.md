@@ -2,7 +2,7 @@
 
 对应代码：`python/zsgl/mem_cache/memory_pool.py::MHATokenToKVPool`。
 
-请求的哪些环节会进 CUDA graph，见 [cuda_graph_request_lifecycle.md](cuda_graph_request_lifecycle.md)。
+CUDA graph 怎么录制和重放，见 [cuda_graph.md](cuda_graph.md)。
 
 ## 结论
 
@@ -99,13 +99,16 @@ buffer 行数 = 960 + 64 = 1024 = size + page_size
 |---|---|
 | `MHATokenToKVPool` | 只负责把 buffer 开到 `size + page_size` 行，不需要对 slot 0 做特殊判断 |
 | allocator | 空闲列表从 1 开始（token 粒度是 slot 1，paged 是第 1 页），永远不发出保留区 |
-| CUDA graph runner（S9） | 把 `out_cache_loc` 的 padding 尾部清成 0 |
+| `CudaGraphRunner` | 把 `out_cache_loc` 的 padding 尾部清成 0 |
+| `build_page_table` | 让 padding 行的页表指向第 0 页，长度为 1 |
 
 `available_size()` 和 `check_memory()` 都按 `size` 计算，不含保留页。
 
-## 4. 现在没有 CUDA graph，为什么也要加
+## 4. 谁会写 slot 0
 
-本项目的 CUDA graph 在 S9 才做，目前的 eager 路径不做 padding，所以**现在还没有东西会写 slot 0**。S5 就先保留，是因为它决定了 slot 的编号规则，allocator、测试和 runner 都依赖它，以后再改牵连很大。
+只有 CUDA graph（S9）：录图时所有行都是 padding，重放时补齐的行是 padding。eager 路径不补齐，不会写它。
+
+S5 就先保留了 slot 0，是因为它决定 slot 的编号规则，allocator、测试和 runner 都依赖它，到 S9 再改牵连很大。
 
 它也不只服务于 decode 的 CUDA graph：upstream 的 prefill graph 按 token 数 padding，同样把 `out_cache_loc` 尾部补 0。
 

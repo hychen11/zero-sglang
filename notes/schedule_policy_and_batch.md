@@ -54,13 +54,15 @@ get_next_batch_to_run
 
 `reserved_tokens` 是已经承诺、但还没分配的 KV。要自己记，因为准入时 `available_size()` 不会变。
 
-两个地方会加它，起点和是否减 1 都不同：
+三个地方会加它。前两个的起点和是否减 1 都不同：
 
 | | `__init__`：运行中的请求 | `add_one_req`：新请求 |
 |---|---|---|
 | 起点 | `kv_allocated_len` | `len(prefix_indices)` |
 | 终点 | 起点 + `rem` | 起点 + `extend_input_len` + `rem - 1` |
 | 为什么 | `kv_allocated_len` 已经少算最新的那个输出 | 最后一个输出不喂回模型，不占 KV，要自己减 |
+
+第三个是 `add_chunked_req`：没算完的请求不在 `running_batch` 里，所以每步要重新预留它剩下的 prompt 和输出，起点是 `kv_allocated_len`，同样减 1。
 
 `rem = max_new_tokens - len(output_ids)`。终点里的输出部分要乘 `new_token_ratio` 再取 `int`；起点和终点各自按页取整后再相减。
 
@@ -93,8 +95,8 @@ if self.can_run_list and chunk_len > self.rem_input_tokens:
 
 - 为什么要破例：不切块时 B 每一步都超，不破例就永远跑不了，`fcfs` 下还会堵住后面所有请求。
 - 为什么可以破例：`max_prefill_tokens` 只是为了控制每步的耗时和显存，不是硬限制。代价是这一步更慢，临时显存更高。
-- 破例的**只有 prefill 预算**。`max_running_requests` 和 KV（`need > rem_total_tokens`）对第一个请求照样检查。
-- 开了 chunk 就不破例：超出的部分切开，留到后面的步骤算，见 [single_chunked_req.md](single_chunked_req.md)。
+- 破例的**只有 prefill 预算**。`max_running_requests` 和 KV（`need > rem_total_tokens`）对第一个请求照样检查。总需求超过整个 KV pool 的请求永远放不下，`add_request` 会直接报错，不让它排队。
+- 开了 chunk 就不破例：超出的部分切开，留到后面的步骤算，见 [batch_flow.md](batch_flow.md) 第 8 节。
 
 ## 4. `ScheduleBatch`：变成一次 forward
 

@@ -33,8 +33,8 @@ kv_allocated_len = 5     这一行前 5 格有效
 | 字段 | 存什么 | 长度 / 类型 | 何时设置 |
 |---|---|---|---|
 | `fill_ids` | token id，`origin_input_ids + output_ids` | list，长度 = token 数 | `init_next_round_input` |
-| `prefix_indices` | 命中前缀的 slot 号 | tensor，长度 = 命中长度 | `init_next_round_input` |
-| `extend_input_len` | 这次 prefill 要计算的 token 数 | int | `init_next_round_input`（S6 分块时会被改小） |
+| `prefix_indices` | 命中前缀的 slot 号 | tensor，长度 = 命中长度 | `init_next_round_input`、`add_chunked_req` |
+| `extend_input_len` | 这次 prefill 要计算的 token 数 | int | `init_next_round_input`，分块时由 `PrefillAdder` 改小 |
 | `req_pool_idx` | 在 `req_to_token` 里的行号 | int 或 `None` | `alloc_for_extend` |
 | `kv_indices` | 整行的 slot 号，是表的 **view** | tensor，长度固定为 `max_context_len` | `alloc_for_extend` |
 | `kv_allocated_len` | 这一行前多少格有 slot | int | `alloc_for_extend`、`alloc_for_decode` |
@@ -44,7 +44,9 @@ kv_allocated_len = 5     这一行前 5 格有效
 
 查前缀时请求还在排队，没有 row，结果得先放在 `prefix_indices` 里。准入并拿到 row 之后，再抄进 `kv_indices[:prefix_len]`。
 
-用 `ChunkCache` 时从不命中，`prefix_indices` 总是空的。
+用 `ChunkCache` 时从不命中，`prefix_indices` 是空的。
+
+分块时（S6）它还有一个用途：从第二块开始，`add_chunked_req` 把**已经算好的部分**都放进 `prefix_indices`，当作下一块的前缀。这时用 `ChunkCache` 也不是空的。
 
 ## 4. `extend_input_len`：这次 prefill 要计算多少 token
 

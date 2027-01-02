@@ -1,6 +1,6 @@
 # `checkpoint`：把请求算好的 KV 交给树
 
-对应代码：`python/zsgl/mem_cache/radix_cache.py::RadixCache.checkpoint`，由 `python/zsgl/mem_cache/common.py::release_kv_cache` 调用。
+对应代码：`python/zsgl/mem_cache/radix_cache.py::RadixCache.checkpoint`，由 `release_kv_cache`（请求结束）和 `Scheduler.process_batch_result`（算完一块）调用。
 
 slot 归谁见 [kv_slot_ownership.md](kv_slot_ownership.md)，加锁见 [prefix_lock_and_admission.md](prefix_lock_and_admission.md)。
 
@@ -18,7 +18,7 @@ slot 归谁见 [kv_slot_ownership.md](kv_slot_ownership.md)，加锁见 [prefix_
 | 时机 | 之后 |
 |---|---|
 | 请求正常结束，在 `release_kv_cache` 里 | 释放零头、解锁、归还 row，KV 留在树里 |
-| 长 prompt 算完一块（S6，还没写） | 请求继续算下一块 |
+| 长 prompt 算完一块（S6，见 [batch_flow.md](batch_flow.md)） | 请求继续算下一块 |
 
 abort 时 `checkpoint=False`，不调用。
 
