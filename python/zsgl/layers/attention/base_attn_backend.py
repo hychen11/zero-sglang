@@ -13,6 +13,19 @@ if TYPE_CHECKING:
 
 
 class AttentionBackend(ABC):
+    # whether decode can be recorded in a CUDA graph (then the two graph methods exist)
+    supports_cuda_graph = False
+
+    def init_cuda_graph_state(self, max_bs: int, max_context_len: int) -> None:
+        """Allocate the fixed metadata buffers the captured kernels will read."""
+        raise NotImplementedError
+
+    def init_graph_metadata(self, forward_batch: ForwardBatch, bs: int, num_padding: int) -> None:
+        """``init_forward_metadata`` for the graph of batch size ``bs``, before capture and
+        before every replay: fill the fixed buffers; the last ``num_padding`` rows are
+        one-token requests at slot 0."""
+        raise NotImplementedError
+
     def init_forward_metadata(self, forward_batch: ForwardBatch) -> None:  # noqa: B027
         """Precompute per-batch metadata (kernel plans, index tensors). Optional."""
 

@@ -140,10 +140,10 @@ class ForwardBatch:
             prefix_lens = None
         else:
             prefix_lens = list(batch.prefix_lens)
-        fb = cls.build(
+        return cls.build(
             batch.forward_mode,
             batch.input_ids,
-            [int(s) for s in batch.seq_lens],
+            batch.seq_lens.tolist(),  # one GPU sync, not one per request
             prefix_lens,
             req_pool_indices=batch.req_pool_indices,
             out_cache_loc=batch.out_cache_loc,
@@ -153,6 +153,3 @@ class ForwardBatch:
             sampling_info=batch.sampling_info,
             device=model_runner.device,
         )
-        if model_runner.attn_backend is not None:
-            model_runner.attn_backend.init_forward_metadata(fb)
-        return fb

@@ -16,6 +16,7 @@ from zsgl.layers.attention.attention_registry import build_attention_backend
 from zsgl.layers.logits_processor import LogitsProcessorOutput
 from zsgl.layers.sampler import Sampler
 from zsgl.mem_cache.memory_pool import kv_bytes_per_token
+from zsgl.model_executor.cuda_graph_runner import CudaGraphRunner
 from zsgl.model_executor.forward_batch_info import ForwardBatch
 from zsgl.server_args import ServerArgs
 
@@ -72,6 +73,7 @@ class ModelRunner:
         self.token_to_kv_pool = None
         self.token_to_kv_pool_allocator = None
         self.max_total_num_tokens = 0
+        self.graph_runner: CudaGraphRunner | None = None
 
     # ------------------------------------------------------------------ memory
 
@@ -132,11 +134,34 @@ class ModelRunner:
             sa.max_running_requests,
             context_len,
         )
+        self.init_cuda_graphs()
+
+    def init_cuda_graphs(self) -> None:
+        """Capture the decode graphs (S9); they record the KV pool's addresses, so after it."""
+        sa = self.server_args
+        if (
+            sa.disable_decode_cuda_graph
+            or self.device.type != "cuda"
+            or not self.attn_backend.supports_cuda_graph
+        ):
+            return
+        self.graph_runner = CudaGraphRunner(
+            self.model,
+            self.attn_backend,
+            self.req_to_token_pool,
+            self.token_to_kv_pool,
+            self.model_config.vocab_size,
+            self.device,
+            min(sa.cuda_graph_max_bs or 256, sa.max_running_requests),
+        )
 
     # ------------------------------------------------------------------ forward
 
     @torch.inference_mode()
     def forward(self, forward_batch: ForwardBatch) -> LogitsProcessorOutput:
+        if self.graph_runner is not None and self.graph_runner.can_run(forward_batch):
+            return self.graph_runner.replay(forward_batch)
+        self.attn_backend.init_forward_metadata(forward_batch)
         return self.model(forward_batch.input_ids, forward_batch.positions, forward_batch)
 
     @torch.inference_mode()

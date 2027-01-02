@@ -12,6 +12,7 @@ tests and experiments, is agent work.
 ```bash
 python -m zsgl --model-path ~/models/Qwen3-0.6B             # OpenAI-compatible server on :30000
 python -m zsgl --attention-backend torch_native ...        # default: auto (flashinfer on CUDA with bf16/fp16)
+python -m zsgl --disable-decode-cuda-graph ...             # decode runs as CUDA graphs by default (flashinfer only)
 python -m zsgl --engine naive ...                           # recompute baseline without KV cache
 python benchmark/offline/bench.py                           # offline throughput (256 seqs)
 ```

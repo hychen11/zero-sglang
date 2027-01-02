@@ -37,6 +37,16 @@ class HybridAttnBackend(AttentionBackend):
         decode = forward_batch.forward_mode.is_decode()
         (self.decode if decode else self.prefill).init_forward_metadata(forward_batch)
 
+    @property
+    def supports_cuda_graph(self) -> bool:
+        return self.decode.supports_cuda_graph
+
+    def init_cuda_graph_state(self, *args, **kwargs) -> None:
+        self.decode.init_cuda_graph_state(*args, **kwargs)
+
+    def init_graph_metadata(self, *args, **kwargs) -> None:
+        self.decode.init_graph_metadata(*args, **kwargs)
+
     def forward_extend(self, *args, **kwargs):
         return self.prefill.forward_extend(*args, **kwargs)
 

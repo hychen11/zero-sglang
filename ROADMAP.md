@@ -30,7 +30,7 @@
 - 对 owner 代码的 review。agent 不实现 owner 文件里的函数体（发现 bug 时写一个失败的测试交给 owner）；测试需要的参考实现只能放在 `tests/utils/`，且不能是 owner 代码的替身。
 - owner 的职责：写上表的核心算法；review 接口（`base_prefix_cache.py`、allocator、`Req` 字段）；读实验结论。
 
-## 当前状态（2026-12-09）
+## 当前状态（2027-01-01）
 
 | Stage | 状态 |
 |---|---|
@@ -43,7 +43,8 @@
 | S6 | ✅ 2027-01-01 owner：chunked prefill |
 | S7a / S7b | ✅ 2026-12 owner：radix tree 与胶水 |
 | S8 | ✅ 2027-01-01 agent：FlashInfer 后端与后端注册表，完整 benchmark 5849.8 tok/s（约 10 倍）；FlashAttention、TRT-LLM 后端未做 |
-| S9–S14 | ⏳ 下一步是 S9（CUDA graph） |
+| S9 | ✅ 2027-01-01 agent：decode CUDA graph，单请求 decode 快 3.2 倍，完整 benchmark 7409.0 tok/s |
+| S10–S14 | ⏳ 下一步是 S10（overlap scheduling） |
 
 当前 `pytest -q`：全部通过，owner 红色测试已进入默认运行和 CI。这些测试写好时曾用一份没有提交的参考实现验证过（全部通过），并做过变异测试，详见 `OWNER_GUIDE.md`。学习笔记和交互式代码浏览器（`sglang-omni-learning/`）只放在 `explorer-standalone` 分支，引擎分支不包含它们。
 
@@ -595,13 +596,13 @@ owner 写完后可对照 upstream 的 `test/registered/unit/mem_cache/test_radix
 
 ### Stage 9 — CUDA Graph 🤖 agent · W3
 
-- [ ] 完成
+- [x] 完成（2027-01-01，报告 `benchmark/results/x4_cuda_graph.md`；nsys launch gap 未测）
 
 **依赖的接口**：`ModelRunner.forward` 的 decode 路径能接受固定形状输入（`input_ids`、`positions`、`out_cache_loc` 由外部 buffer 提供）；S8 的后端需提供 `init_cuda_graph_state(max_bs, max_num_tokens)` 以及 capture / replay 时各一个 metadata 初始化方法（`init_cuda_graph_state` 与 SGLang `AttentionBackend` 同名；capture / replay 两个方法在 upstream 已多次重命名，以 `base_attn_backend.py` 当前版本为准）。
 
 **要做**
-- [ ] `zsgl/model_executor/cuda_graph_runner.py::CudaGraphRunner`：按 bs 列表 capture、`can_run`、pad 到最近 bs、replay；`--cuda-graph-max-bs`、`--disable-decode-cuda-graph`（SGLang 已把 `--disable-cuda-graph` 标为旧名）
-- [ ] capture 前后显存日志
+- [x] `zsgl/model_executor/cuda_graph_runner.py::CudaGraphRunner`：按 bs 列表 capture、`can_run`、pad 到最近 bs、replay；`--cuda-graph-max-bs`、`--disable-decode-cuda-graph`（SGLang 已把 `--disable-cuda-graph` 标为旧名）
+- [x] capture 前后显存日志
 
 **参考**
 - mini-sglang：`minisgl/engine/graph.py`, `attention/utils.py`, `attention/fi.py`
@@ -609,9 +610,9 @@ owner 写完后可对照 upstream 的 `test/registered/unit/mem_cache/test_radix
 - z2s：`part4/第2章_Profiling与Trace分析.md`（nsys 看 launch gap）
 
 **验收**
-- [ ] 开 / 关 CUDA graph greedy 输出一致（含需要 padding 的 bs）
-- [ ] 单请求 decode TPOT 下降 ≥ 1.5×（Qwen3-0.6B，5090）
-- [ ] bench.py 吞吐提升记入 bench log
+- [x] 开 / 关 CUDA graph greedy 输出一致（含需要 padding 的 bs）；测试比较的是补齐到相同 bs 后的 logits，要求逐位相等
+- [x] 单请求 decode TPOT 下降 ≥ 1.5×（Qwen3-0.6B，5090）：3.2×
+- [x] bench.py 吞吐提升记入 bench log：5849.8 → 7409.0 tok/s
 
 **依赖**：S8。
 

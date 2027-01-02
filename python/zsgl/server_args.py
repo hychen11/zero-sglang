@@ -27,6 +27,9 @@ class ServerArgs:
     attention_backend: str = "auto"
     prefill_attention_backend: str | None = None
     decode_attention_backend: str | None = None
+    # CUDA graph for decode (S9); larger batches than cuda_graph_max_bs (default 256) run eagerly
+    disable_decode_cuda_graph: bool = False
+    cuda_graph_max_bs: int | None = None
     # memory (S5)
     page_size: int = 1
     mem_fraction_static: float = 0.85
@@ -55,6 +58,8 @@ class ServerArgs:
                         f"{name} ({getattr(self, name)}) must be >= page_size "
                         f"({self.page_size}) when chunked prefill is on"
                     )
+        if self.cuda_graph_max_bs is not None and self.cuda_graph_max_bs < 1:
+            raise ValueError("cuda_graph_max_bs must be >= 1 (see --disable-decode-cuda-graph)")
         if self.engine not in ("naive", "scheduler"):
             raise ValueError(f"engine must be 'naive' or 'scheduler', got {self.engine!r}")
 
