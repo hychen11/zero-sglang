@@ -10,7 +10,7 @@ compiled or fused: the same kernels run with the same addresses and shapes, so
 * the KV pool must exist before capture and never be reallocated.
 
 Prefill (any length), sampling and scheduling stay outside. See
-notes/cuda_graph.md.
+notes/execution.md.
 """
 
 from __future__ import annotations

@@ -64,6 +64,7 @@ tests/
   utils/dummy_runner.py     # KV-checking fake model for CPU scheduler tests
   mem_cache/                # FakeAllocator + S5/S7a/S7b red tests
   managers/                 # S4/S6 red tests (CPU dummy model + GPU Qwen3)
+notes/                      # how it works, in Chinese; start at notes/overview.md
 benchmark/
   offline/bench.py          # offline throughput (S4 acceptance)
   experiments/              # experiment scripts (agent-owned, see ROADMAP "实验计划")

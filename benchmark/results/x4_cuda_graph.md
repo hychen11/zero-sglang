@@ -71,7 +71,7 @@ python benchmark/experiments/x4_kernel_fusion.py
 | 32 | 4.65 ms | 3.15 ms | 20/32 |
 | 128 | 7.62 ms | 6.13 ms | 72/128 |
 
-输出有变化，需要先和 fp32 比较精度。做法见 [notes/kernel_fusion.md](../../notes/kernel_fusion.md)。
+输出有变化，需要先和 fp32 比较精度。做法见 [notes/execution.md](../../notes/execution.md) 第 2 节。
 
 ## 没有做
 

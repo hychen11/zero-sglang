@@ -1,10 +1,17 @@
-# CUDA graph：把 decode 录下来重放
+# 执行：CUDA graph 和 kernel fusion
 
-对应代码：`python/zsgl/model_executor/cuda_graph_runner.py`、`python/zsgl/layers/attention/flashinfer_backend.py`。
+对应代码：`python/zsgl/model_executor/cuda_graph_runner.py`、`python/zsgl/layers/attention/flashinfer_backend.py`，实验 `benchmark/experiments/x4_kernel_fusion.py`。
 
-相关笔记：slot 0 见 [kv_pool_padding_slot.md](kv_pool_padding_slot.md)，减少 kernel 数量见 [kernel_fusion.md](kernel_fusion.md)。
+相关笔记：slot 0 见 [kv_cache.md](kv_cache.md) 第 2 节。性能数据见 [x4_cuda_graph.md](../benchmark/results/x4_cuda_graph.md)。
 
-## 结论
+| | 解决什么 | kernel 数量 | 状态 |
+|---|---|---|---|
+| CUDA graph（第 1 节） | CPU 逐个下发 kernel 太慢 | 不变 | 已使用，默认开启 |
+| kernel fusion（第 2 节） | 小 kernel 太多 | 变少 | 只做了实验 |
+
+## 1. CUDA graph：把 decode 录下来重放
+
+### 结论
 
 - 启动时用 `torch.cuda.CUDAGraph` 把 decode 的 forward **录**一遍，之后每步**重放**。没有用 `torch.compile`，也没有编译或融合任何 kernel。
 - 省下的是 CPU 逐个下发 kernel 的时间：一步 decode 有 1785 个 kernel，重放只需要一次调用。单个 kernel 不会变快。
@@ -12,7 +19,7 @@
 - 判断标准：**图里只有 GPU 操作**。重放时 Python 不执行，所以 `if`、列表操作、`alloc()` 不可能在图里。
 - 单请求 decode 从 10.66 ms 降到 3.31 ms（3.2 倍）。数据见 [x4_cuda_graph.md](../benchmark/results/x4_cuda_graph.md)。
 
-## 1. 一个请求里哪些环节进图
+### 1.1 一个请求里哪些环节进图
 
 例子：prompt 有 5 个 token，生成 3 个 token。
 
@@ -31,7 +38,7 @@
 
 生成 N 个 token 需要 1 次 prefill（不切 chunk 时）加 N-1 次 decode，所以**输出越长，用图的步数占比越高**。图是启动时录好的，不是每个 request 来了再录；所有请求共用同一组图。
 
-### 放大一个 decode 步
+#### 放大一个 decode 步
 
 | # | 做什么 | 代码 | 进图吗 |
 |---|---|---|---|
@@ -39,7 +46,7 @@
 | 2 | 给每个请求分配 1 个新 slot，写进 `req_to_token` | `prepare_for_decode` → `alloc_for_decode` | 否 |
 | 3 | 组装输入 tensor | `ForwardBatch.init_new` | 否 |
 | 4 | 选 bucket，把输入拷进固定 buffer，尾部 padding | `CudaGraphRunner.replay` | 否 |
-| 5 | 准备 attention metadata | `FlashInferAttnBackend.init_graph_metadata` | 否，见第 4 节 |
+| 5 | 准备 attention metadata | `FlashInferAttnBackend.init_graph_metadata` | 否，见第 1.4 节 |
 | 6 | **`graph.replay()`：整个模型 forward** | `ModelRunner.forward` | **是** |
 | 7 | 丢掉 padding 行：`logits[:真实 bs]` | `CudaGraphRunner.replay` | 否 |
 | 8 | 采样 | `ModelRunner.sample` | 否 |
@@ -48,7 +55,7 @@
 
 第 8 步要特别注意：采样**也在 GPU 上跑**，但不在图里。"在 GPU 上"和"在图里"是两回事。放在图外是因为它的分支由请求参数决定，例如全 greedy 时直接 `argmax` 返回（`layers/sampler.py`）。
 
-### 放大第 6 步：图里有什么
+#### 放大第 6 步：图里有什么
 
 ```text
 embed_tokens(input_ids)
@@ -63,7 +70,7 @@ embed_tokens(input_ids)
 
 `set_kv_buffer` 夹在每一层的中间，后面的 attention 要读它刚写的 KV，所以它跟着整个 forward 一起被录进去。
 
-## 2. 录制：启动时做一次
+### 1.2 录制：启动时做一次
 
 ```text
 init_memory_pool        KV pool 建好，地址从此不变
@@ -85,7 +92,7 @@ init_memory_pool        KV pool 建好，地址从此不变
 
 图里记下的是：输入、输出和 KV buffer 的 **GPU 地址**，**形状**，以及当时 Python 走的**分支**和数值。以后能变的只有那些地址里的**内容**。
 
-## 3. 重放：每个 decode 步
+### 1.3 重放：每个 decode 步
 
 3 个请求，用 bs=4 的图：
 
@@ -109,7 +116,7 @@ out_cache_loc [ 6, 9, 12, 0 ]     第 4 行是 padding，垃圾写进 slot 0
 logits        [ A, B, C, 垃圾 ]   只取前 3 行去采样
 ```
 
-## 4. attention 后端
+### 1.4 attention 后端
 
 decode 每行只输入 1 个 token，但每个请求的**历史长度不同，而且每步加 1**。这和"形状固定"并不矛盾：历史长度作为数据放在 tensor 里，由 kernel 自己读取并循环。
 
@@ -123,7 +130,7 @@ decode 每行只输入 1 个 token，但每个请求的**历史长度不同，�
 
 `TorchNativeAttnBackend` 不能直接录图，因为它用 Python `for` 逐个请求处理，并用 `seq_lens_cpu[i]` 这个 Python 整数切片。录制时的长度会被写死，下一步历史变长后就错了。这也是 S9 依赖 S8（换 attention backend）的原因：decode 用 `torch_native` 时不录图。
 
-### FlashInfer 怎么配合
+#### FlashInfer 怎么配合
 
 | | eager | 图 |
 |---|---|---|
@@ -137,7 +144,7 @@ decode 每行只输入 1 个 token，但每个请求的**历史长度不同，�
 
 `init_forward_metadata`（eager 的 plan）从 `ForwardBatch.init_new` 移到了 `ModelRunner.forward`，确定走 eager 才做，否则重放时会多 plan 一次。
 
-## 5. 为什么 decode 用图，prefill 不用
+### 1.5 为什么 decode 用图，prefill 不用
 
 | | decode | prefill |
 |---|---|---|
@@ -148,11 +155,11 @@ decode 每行只输入 1 个 token，但每个请求的**历史长度不同，�
 
 CUDA graph 省的是 **CPU 逐个提交 kernel 的开销**，不会让单个 kernel 算得更快。
 
-### upstream 的 prefill 也可以用图
+#### upstream 的 prefill 也可以用图
 
 mini-sglang 只给 decode 录图（`can_use_cuda_graph` 要求 `batch.is_decode`）。新版 SGLang 更进一步，在 CUDA 上 prefill 默认用 `breakable` 图：把 forward 切成多段，attention 等标记过的部分在段与段之间 eager 执行，其余部分按 token 数分档重放。
 
-## 6. 什么时候 decode 也不用图
+### 1.6 什么时候 decode 也不用图
 
 - 用 `--disable-decode-cuda-graph` 关掉了，或者在 CPU 上跑（例如单元测试）
 - decode 后端是 `torch_native`
@@ -161,7 +168,7 @@ mini-sglang 只给 decode 录图（`can_use_cuda_graph` 要求 `batch.is_decode`
 
 前两种根本不录图，后两种由 `can_run` 判断。这时走普通的 eager forward，只是 CPU 开销更大。
 
-## 7. 一次 token 不一致：看起来像 graph 的 bug，其实不是
+### 1.7 一次 token 不一致：看起来像 graph 的 bug，其实不是
 
 **现象**。最初的测试要求生成的 token 完全相同：11 条请求，先开着图连跑两遍，再关掉图跑一遍，三次结果要一样。测试失败，有请求从中间某个 token 开始不同。
 
@@ -189,7 +196,7 @@ mini-sglang 只给 decode 录图（`can_use_cuda_graph` 要求 `batch.is_decode`
 
 **教训**。比较两次生成的结果时，要保证只有一个条件不同，缓存状态也算条件。
 
-## 8. 约束和容易写错的地方
+### 1.8 约束和容易写错的地方
 
 | 约束 | 写错会怎样 |
 |---|---|
@@ -202,7 +209,7 @@ mini-sglang 只给 decode 录图（`can_use_cuda_graph` 要求 `batch.is_decode`
 
 所以 `set_kv_buffer` 只能做 GPU tensor 操作，它会被录进图。`alloc` / `free`、scheduler、radix tree 都在图外，可以放心用 Python。
 
-## 9. S9 改了哪些文件
+### 1.9 S9 改了哪些文件
 
 | 文件 | 改动 |
 |---|---|
@@ -214,7 +221,7 @@ mini-sglang 只给 decode 录图（`can_use_cuda_graph` 要求 `batch.is_decode`
 | `forward_batch_info.py` | `init_new` 不再做 plan；`seq_lens` 改为一次 `.tolist()` |
 | `server_args.py` | `--disable-decode-cuda-graph`、`--cuda-graph-max-bs`（默认 256） |
 
-## 源码对照
+### 源码对照
 
 SGLang 以 `1918da6349` 为准，路径相对 `python/sglang/srt/`：
 
@@ -227,3 +234,112 @@ mini-sglang（最适合先读）：
 
 - `python/minisgl/engine/graph.py`：`_capture_graphs`、`replay`、`pad_batch`
 - `python/minisgl/engine/engine.py:191` `forward_batch`：选 replay 或 eager，然后采样
+
+## 2. Kernel fusion：把多个 kernel 合成一个
+
+实验代码：`benchmark/experiments/x4_kernel_fusion.py`。**引擎没有使用融合**，这里只记录做法和效果。
+
+### 结论
+
+- CUDA graph 让**下发**变快，kernel 数量不变；fusion 让 **kernel 变少**。两者可以叠加。
+- Python 层面最简单的做法是对小函数用 `torch.compile`，它会生成融合后的 kernel。
+- 只融合 RMSNorm 和 RoPE，每步 kernel 从 1785 个降到 658 个。加上 CUDA graph，单请求 decode 从 3.34 ms 降到 2.07 ms。
+- 只融合、不用图，反而变慢：10.70 → 16.41 ms。
+
+### 2.1 为什么有这么多 kernel
+
+PyTorch eager 模式下，基本上每个算子就是一个 kernel。以 RMSNorm 为例：
+
+```python
+x32 = x.to(torch.float32)                                             # 1 个
+x32 = x32 * torch.rsqrt(x32.pow(2).mean(-1, keepdim=True) + eps)      # 5 个
+return weight * x32.to(x.dtype)                                       # 2 个
+```
+
+一共 8 个。每个 kernel 都要下发一次，还要把中间结果写回显存，下一个再读出来。融合以后，一个 kernel 读一次 `x`，在寄存器里算完，只写最后的结果。
+
+Qwen3 每层有 4 个 RMSNorm，RoPE 也由十几个小算子组成，这两处占了大部分 kernel，所以先融合它们。
+
+### 2.2 三种做法
+
+| 做法 | 怎么写 | 特点 |
+|---|---|---|
+| `torch.compile` 小函数 | 一行，见第 2.3 节 | 简单；自动融合逐元素算子，matmul 和 attention 一般不会合进去 |
+| 调用现成的融合 kernel | 例如 FlashInfer 的 attention，本项目已在用 | 最快，但只有常见的算子有 |
+| 自己写 kernel | Triton 或 CUDA | 最灵活，工作量最大；SGLang 有一部分 attention 是用 Triton 写的 |
+
+FlashInfer 的 attention 本身就是一种融合：查页表、读 KV、点积、softmax、加权求和都在一个 kernel 里。
+
+### 2.3 用 `torch.compile` 融合
+
+把计算写成只依赖 tensor 的纯函数，再编译：
+
+```python
+def rms_norm(x, weight, eps):
+    x32 = x.to(torch.float32)
+    x32 = x32 * torch.rsqrt(x32.pow(2).mean(-1, keepdim=True) + eps)
+    return weight * x32.to(x.dtype)
+
+norm_c = torch.compile(rms_norm, dynamic=True)     # dynamic：bs 变化时尽量不重新编译
+```
+
+`torch.compile` 分两步：Dynamo 把 Python 函数变成计算图，Inductor 把相邻的逐元素算子合并，生成 Triton kernel。
+
+只编译小函数，不编译整个模型：attention 后端有页表、plan 这些 Python 逻辑，整体编译容易中断或反复重编译。
+
+### 2.4 和 CUDA graph 叠加
+
+顺序是**先融合，再录图**。图录下的是融合后的 kernel：
+
+```text
+eager             1785 个 kernel，逐个下发
+fusion            658 个 kernel，逐个下发，每次调用还要做检查
+CUDA graph        1785 个 kernel，一次下发
+fusion + graph    658 个 kernel，一次下发
+```
+
+每个 decode step 的耗时（ms）：
+
+| bs | eager | 只融合 | 只用图 | 融合 + 图 |
+|---|---|---|---|---|
+| 1 | 10.70 | 16.41 | 3.34 | **2.07** |
+| 32 | 12.01 | 18.18 | 4.65 | **3.15** |
+| 128 | 13.24 | 19.81 | 7.62 | **6.13** |
+
+- 只融合反而慢：编译过的函数每次调用都要检查输入是否还符合编译时的条件，每步要调用一百多次。这部分开销在 CPU 上，重放时没有 Python，也就没有了。
+- bs 越大收益比例越小，因为 matmul 和 attention 占的时间变多，它们没有被融合。
+
+### 2.5 还能继续融合吗
+
+一层 decode 里：
+
+| 部分 | 状态 |
+|---|---|
+| RMSNorm（含 q_norm、k_norm）、RoPE | 实验里已融合 |
+| 残差 `add` + RMSNorm，查 cos/sin 表 + RoPE，`silu` + `mul` | 还能合并 |
+| attention | FlashInfer 已经是融合好的一个 kernel |
+| 矩阵乘 | 单个大 kernel，一般合不进去 |
+
+能省多少，看小 kernel 占多少 GPU 时间。用 torch profiler 统计 10 个 decode step，取每步平均的 kernel 时间：
+
+| 场景 | 融合前 | 融合后 | 融合后剩下的小 kernel |
+|---|---|---|---|
+| bs=1，prompt 128 | 3.02 ms | 1.70 ms | 约 0.5 ms |
+| bs=128，prompt 128 | 5.03 ms | 3.45 ms | 约 0.9 ms |
+| bs=128，prompt 700 | 10.21 ms | 8.59 ms | 约 0.9 ms |
+
+最后一列就是继续融合的上限。最后一行里 attention 占融合前的 63%（6.4 ms），主要是从显存读历史 KV：
+
+```text
+128 个请求 × 约 710 token × 112 KiB ≈ 10.4 GB
+显存带宽约 1.79 TB/s → 至少 5.8 ms
+```
+
+这些数据每步都得读，fusion 省不掉。所以请求多、上下文长时，瓶颈是显存带宽，不是 kernel 数量。
+
+### 2.6 为什么还没放进引擎
+
+- **输出会变**。融合后 bs=32 只有 20 条、bs=128 只有 72 条和原来完全相同。很可能是因为融合后中间结果不再逐步舍入到 bf16，但没有确认，也还没有和 fp32 比过精度。
+- 启动时要编译，会变慢。
+
+要正式使用，先像 S8 那样和 fp32 比较误差，确认不比现在差，再加一个开关。

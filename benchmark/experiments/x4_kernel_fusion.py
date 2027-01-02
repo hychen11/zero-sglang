@@ -2,7 +2,7 @@
 
 An experiment only: the engine does not use these fused versions. They are patched in here, and
 the CUDA graphs are captured again so that they record the fused kernels.
-See notes/kernel_fusion.md.
+See notes/execution.md.
 
     python benchmark/experiments/x4_kernel_fusion.py
 """
