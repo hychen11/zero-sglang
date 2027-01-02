@@ -23,7 +23,10 @@ class ServerArgs:
     load_format: str = "auto"  # auto | dummy
     # which engine serves requests: the batching Scheduler (S4) or the naive recompute engine (S1)
     engine: str = "scheduler"
-    attention_backend: str = "torch_native"
+    # attention (S8): auto | flashinfer | torch_native; the other two override one phase
+    attention_backend: str = "auto"
+    prefill_attention_backend: str | None = None
+    decode_attention_backend: str | None = None
     # memory (S5)
     page_size: int = 1
     mem_fraction_static: float = 0.85

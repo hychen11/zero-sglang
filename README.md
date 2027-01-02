@@ -11,6 +11,7 @@ tests and experiments, is agent work.
 
 ```bash
 python -m zsgl --model-path ~/models/Qwen3-0.6B             # OpenAI-compatible server on :30000
+python -m zsgl --attention-backend torch_native ...        # default: auto (flashinfer on CUDA with bf16/fp16)
 python -m zsgl --engine naive ...                           # recompute baseline without KV cache
 python benchmark/offline/bench.py                           # offline throughput (256 seqs)
 ```
@@ -19,7 +20,7 @@ python benchmark/offline/bench.py                           # offline throughput
 
 ```bash
 uv venv --python 3.12
-uv pip install --torch-backend auto -e ".[dev,model]"   # CUDA torch matching the driver (RTX 5090 needs cu128+)
+uv pip install --torch-backend auto -e ".[dev,model,gpu]"   # CUDA torch matching the driver (RTX 5090 needs cu128+)
 source .venv/bin/activate
 pre-commit install                                      # ruff lint + format on commit
 ```

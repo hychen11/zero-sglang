@@ -12,18 +12,14 @@ import logging
 import torch
 
 from zsgl.configs.model_config import ModelConfig
-from zsgl.layers.attention.torch_native_backend import TorchNativeAttnBackend
+from zsgl.layers.attention.attention_registry import build_attention_backend
 from zsgl.layers.logits_processor import LogitsProcessorOutput
 from zsgl.layers.sampler import Sampler
 from zsgl.mem_cache.memory_pool import kv_bytes_per_token
 from zsgl.model_executor.forward_batch_info import ForwardBatch
 from zsgl.server_args import ServerArgs
-from zsgl.utils.registry import Registry
 
 logger = logging.getLogger(__name__)
-
-ATTENTION_BACKENDS: Registry[type] = Registry("attention backend")
-ATTENTION_BACKENDS.register("torch_native")(TorchNativeAttnBackend)
 
 
 def compute_max_total_num_tokens(
@@ -71,7 +67,7 @@ class ModelRunner:
             model = get_model(model_config, self.device, server_args.load_format)
         self.model = model
         self.sampler = Sampler()
-        self.attn_backend = ATTENTION_BACKENDS[server_args.attention_backend](self)
+        self.attn_backend = build_attention_backend(self)
         self.req_to_token_pool = None
         self.token_to_kv_pool = None
         self.token_to_kv_pool_allocator = None

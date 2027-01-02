@@ -42,7 +42,8 @@
 | S5 | ✅ 2026-12：owner 写内存池、allocator、`ChunkCache`，agent 写显存 profiling |
 | S6 | ✅ 2027-01-01 owner：chunked prefill |
 | S7a / S7b | ✅ 2026-12 owner：radix tree 与胶水 |
-| S8–S14 | ⏳ 下一步是 S8（FlashInfer） |
+| S8 | ✅ 2027-01-01 agent：FlashInfer 后端与后端注册表，完整 benchmark 5849.8 tok/s（约 10 倍）；FlashAttention、TRT-LLM 后端未做 |
+| S9–S14 | ⏳ 下一步是 S9（CUDA graph） |
 
 当前 `pytest -q`：全部通过，owner 红色测试已进入默认运行和 CI。这些测试写好时曾用一份没有提交的参考实现验证过（全部通过），并做过变异测试，详见 `OWNER_GUIDE.md`。学习笔记和交互式代码浏览器（`sglang-omni-learning/`）只放在 `explorer-standalone` 分支，引擎分支不包含它们。
 
@@ -570,11 +571,11 @@ owner 写完后可对照 upstream 的 `test/registered/unit/mem_cache/test_radix
 **目标**：用 paged attention kernel 替换 torch 参考后端；prefill / decode 可用不同后端。对应 z2s Part III 第 1 章。
 
 **要做**
-- [ ] `zsgl/layers/attention/flashinfer_backend.py`：`BatchPrefillWithPagedKVCacheWrapper` / `BatchDecodeWithPagedKVCacheWrapper`，plan / run 分离
+- [x] `zsgl/layers/attention/flashinfer_backend.py`：`BatchPrefillWithPagedKVCacheWrapper` / `BatchDecodeWithPagedKVCacheWrapper`，plan / run 分离
 - [ ] `flashattention_backend.py`（FA3 仅 SM90；在本机只能写好代码 + 跳过测试）
 - [ ] `trtllm_mha_backend.py`
-- [ ] `attention_registry.py` + hybrid（prefill / decode 分开选，`--attention-backend` / `--prefill-attention-backend` / `--decode-attention-backend`，SGLang 参数名）
-- [ ] 保留 `torch_native` 作 oracle
+- [x] `attention_registry.py` + hybrid（prefill / decode 分开选，`--attention-backend` / `--prefill-attention-backend` / `--decode-attention-backend`，SGLang 参数名）
+- [x] 保留 `torch_native` 作 oracle
 
 **参考**
 - mini-sglang：`minisgl/attention/base.py`, `attention/fi.py`, `attention/fa.py`, `attention/trtllm.py`, `attention/__init__.py`, `engine/engine.py::_adjust_config`
@@ -584,9 +585,9 @@ owner 写完后可对照 upstream 的 `test/registered/unit/mem_cache/test_radix
 **硬件注意**：RTX 5090 = SM120，RTX 4060 = SM89。mini-sglang 的 `auto` 判断是 arch ≥ 10.0 → `trtllm`，所以在 5090 上会选 trtllm。而 SGLang upstream 的 `trtllm_mha_backend.py` 注释写明 **SM120 走 `trtllm_fmha_v2_prefill` + XQA decode，SM100 才走 TRTLLM-GEN**；`flashattention_backend.py` 也有 SM120 专用的 FA4 路径。所以：(1) 先在 5090 上实测 FlashInfer（`fi`）作为默认；(2) trtllm 在 SM120 上按 upstream 的分支选 kernel；(3) 实测结果写进 `benchmark/results/`——这本身就是一个潜在的 upstream 贡献点（见文末）。
 
 **验收**
-- [ ] 随机 varlen batch + 随机 page table：`fi`（及当前硬件可用的其他后端）与 torch 后端 `max abs diff` < 1e-2（bf16）
-- [ ] S4 / S6 / S7 的端到端一致性测试在 `fi` 下全部通过
-- [ ] bench.py 吞吐相比 Part A（torch 后端）显著提升
+- [x] 随机 varlen batch + 随机 page table：`fi` 与 fp32 结果的误差不大于 torch 后端（bf16）的 1.5 倍或 1e-2（原标准是两个 bf16 结果相差 < 1e-2，低于 bf16 在 [2, 4) 的刻度 0.0156，达不到）
+- [x] S4 / S6 / S7 在 `fi` 下的端到端测试（`tests/managers/test_scheduler_flashinfer.py`；`fi` 不支持 fp32，所以用 fp32 模型核对每个 token，而不是逐 token 相等）
+- [x] bench.py 吞吐相比 Part A（torch 后端）显著提升：578.4 → 5849.8 tok/s
 
 **依赖**：S5。
 

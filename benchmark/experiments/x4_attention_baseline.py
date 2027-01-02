@@ -62,6 +62,8 @@ def main() -> None:
     args, bench_args = ap.parse_known_args()
 
     impls = {"loop": TorchNativeAttnBackend.forward_decode, "padded": padded_decode}
+    fixed = ["--engine", "scheduler", "--attention-backend", "torch_native"]
+    fixed += ["--mem-fraction-static", "0.4"]
     outputs: dict[str, dict] = {}
     run = bench.run_to_completion
 
@@ -80,7 +82,7 @@ def main() -> None:
         TorchNativeAttnBackend.forward_decode = impls[mode]
         bench.run_to_completion = captured
         print(f"[{mode}]", flush=True)
-        bench.main(["--engine", "scheduler", "--mem-fraction-static", "0.4", *bench_args])
+        bench.main([*fixed, *bench_args])
         gc.collect()
         torch.cuda.empty_cache()
 
