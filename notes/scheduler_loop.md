@@ -41,26 +41,29 @@ step()
 | `abort` | 等待中的移出队列，运行中的释放 KV | 两种情况处理不同 |
 
 - `get_new_batch_prefill` 先 `filter_batch()`，否则已结束的请求还占着 `max_running_requests` 的名额。
-- 因为遇到放不下的就停，准入的一定是队列最前面连续的几个，所以可以直接切片：`waiting_queue[len(can_run_list):]`。
+- 因为遇到放不下的就停，准入的一定是队列最前面连续的几个，所以可以直接切片：`waiting_queue[len(can_run_list) - num_chunked:]`，要减掉不来自队列的 `chunked_req`。
 - `update_running_batch` 如果不先过滤，`prepare_for_decode` 会给 KV 已释放的请求继续分配 slot。
 
 ## 3. 新请求什么时候并入 `running_batch`
 
-现在的写法是组好 prefill batch 后**马上**并入，但这一步只跑新请求：
+组好 prefill batch 后**马上**并入，再把没 prefill 完的 `chunked_req` 去掉。这一步只跑新请求：
 
 ```python
 self.running_batch.merge_batch(new_batch)
+self.running_batch.filter_batch(chunked_req_to_exclude=self.chunked_req)
 return new_batch
 ```
 
-它成立，是因为 `merge_batch` 只改 `reqs`，tensor 要到下一次 `prepare_for_decode` 才重建，那时 prefill 已经跑完。
+它成立，是因为 `merge_batch` 和 `filter_batch` 只改 `reqs`，tensor 要到下一次 `prepare_for_decode` 才重建，那时 prefill 已经跑完。
 
-SGLang 是等 prefill 跑完，**下一步开头**再把 `last_batch` 并进来。
-
-**做 S6 时要改成 `last_batch` 的写法。** 一个 prompt 会分几步 prefill，提前并入有两个问题：
+第二行是 S6 加的。一个 prompt 会分几步 prefill，只并入、不去掉的话有两个问题：
 
 - 每一块都并入一次，同一个请求在 `running_batch` 里重复出现。
 - 没 prefill 完、还没有输出 token 的请求，会被当成运行中的拿去 decode。
+
+例子见 [batch_flow.md](batch_flow.md)。
+
+SGLang 是等 prefill 跑完，**下一步开头**再把 `last_batch` 并进来，效果一样：
 
 ```python
 last = self.last_batch
@@ -69,7 +72,7 @@ if last is not None and last.forward_mode == ForwardMode.EXTEND:
     self.running_batch.merge_batch(last)
 ```
 
-要判断 `EXTEND`，因为上一步是 decode 时，`last_batch` 就是 `running_batch` 自己，再并一次就重复了。
+这种写法要判断 `EXTEND`，因为上一步是 decode 时，`last_batch` 就是 `running_batch` 自己，再并一次就重复了。
 
 ## 4. `abort` 的两种情况
 

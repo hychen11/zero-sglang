@@ -50,7 +50,7 @@ get_next_batch_to_run
 |---|---|---|
 | `rem_input_tokens` | 这一步的**计算量** | `max_prefill_tokens`，每次重置 |
 | `rem_total_tokens` | **KV** | 空闲 + 可驱逐 - `reserved_tokens` |
-| `rem_chunk_tokens` | 每块大小（S6） | `chunked_prefill_size` |
+| `rem_chunk_tokens` | 这一步所有请求合计的计算量，超出就切块（S6） | `chunked_prefill_size`，每次重置；`None` 表示不切 |
 
 `reserved_tokens` 是已经承诺、但还没分配的 KV。要自己记，因为准入时 `available_size()` 不会变。
 
@@ -71,6 +71,30 @@ get_next_batch_to_run
 | 准入时 | 0 | 50 | 0 + 100 + 49 = 149 |
 | prefill 后（输出 1 个） | 100 | 49 | 100 + 49 = 149 |
 | 输出 20 个后 | 119 | 30 | 119 + 30 = 149 |
+
+### 第一个请求可以超出 `max_prefill_tokens`
+
+没开 chunk 时，`add_one_req` 的预算检查是：
+
+```python
+if self.can_run_list and chunk_len > self.rem_input_tokens:
+    return AddReqResult.NO_TOKEN
+```
+
+**两边都成立才拒绝**。`can_run_list` 为空，说明它是这一步的第一个请求，超了也放行。
+
+例子：`max_prefill_tokens=100`，A=30，B=1000。
+
+| 步 | 请求 | `can_run_list` | 超预算 | 结果 |
+|---|---|---|---|---|
+| 1 | A | 空 | 否 | 准入，剩 70 |
+| 1 | B | `[A]` | 是 | 拒绝，等下一步 |
+| 2 | B | 空 | 是 | **破例准入**，剩 -900，这一步只跑 B |
+
+- 为什么要破例：不切块时 B 每一步都超，不破例就永远跑不了，`fcfs` 下还会堵住后面所有请求。
+- 为什么可以破例：`max_prefill_tokens` 只是为了控制每步的耗时和显存，不是硬限制。代价是这一步更慢，临时显存更高。
+- 破例的**只有 prefill 预算**。`max_running_requests` 和 KV（`need > rem_total_tokens`）对第一个请求照样检查。
+- 开了 chunk 就不破例：超出的部分切开，留到后面的步骤算，见 [single_chunked_req.md](single_chunked_req.md)。
 
 ## 4. `ScheduleBatch`：变成一次 forward
 
